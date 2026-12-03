@@ -109,7 +109,16 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
       return `${value.toFixed(2)}%`;
     }
     if (
-      ['SPEND', 'SPENDS', 'SALES', 'AD SALES', 'TOTAL SALES', 'OVERALL SALES', 'OV SALES'].includes(col)
+      [
+        'SPEND',
+        'SPENDS',
+        'SALES',
+        'AD SALES',
+        'TOTAL SALES',
+        'OVERALL SALES',
+        'OV SALES',
+        'MRP SALES (₹)',
+      ].includes(col)
     ) {
       return Math.round(value).toLocaleString('en-US');
     }

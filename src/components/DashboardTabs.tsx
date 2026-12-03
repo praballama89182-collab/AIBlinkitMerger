@@ -5,14 +5,18 @@ import {
   Download,
   FileText,
   MapPin,
+  Package,
+  Search,
   ShoppingBag,
   Target,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type {
   AdRow,
   FlatTable,
   ParsedAdDataset,
+  ParsedInventoryDataset,
   ParsedSalesDataset,
 } from '../types/analytics';
 import {
@@ -44,30 +48,40 @@ import {
 import { formatDateYmd } from '../utils/parsers';
 import { RankedHorizontalBarChart, TrendComboChart } from './BarTrendChart';
 import { DataTable } from './DataTable';
+import { InventoryCoverTab } from './InventoryCoverTab';
 import { PieChartCard } from './PieChartCard';
 
 interface DashboardTabsProps {
-  adData: ParsedAdDataset;
+  adData: ParsedAdDataset | null;
   salesData: ParsedSalesDataset;
+  inventoryData: ParsedInventoryDataset | null;
   selectedMonth: string;
   availableMonthsAsc: string[];
   filteredDf: AdRow[];
   hasSalesData: boolean;
   mainTab: number;
   onMainTabChange: (tabIndex: number) => void;
+  onTriggerInventoryUpload: () => void;
 }
 
 export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   adData,
   salesData,
+  inventoryData,
   selectedMonth,
   availableMonthsAsc,
   filteredDf,
   hasSalesData,
   mainTab,
   onMainTabChange,
+  onTriggerInventoryUpload,
 }) => {
-  const { finalDf, columns: finalColumns, rawFilesDict, matchCol, targetCol } = adData;
+  const finalDf = useMemo(() => adData?.finalDf ?? [], [adData]);
+  const finalColumns = useMemo(() => adData?.columns ?? [], [adData]);
+  const rawFilesDict = useMemo(() => adData?.rawFilesDict ?? {}, [adData]);
+  const matchCol = adData?.matchCol ?? null;
+  const targetCol = adData?.targetCol ?? null;
+  const hasAdData = finalDf.length > 0;
   const { masterSalesDf, columns: salesColumns } = salesData;
 
   // Tab 0 sub-tabs (Raw Files Preview)
@@ -97,6 +111,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const [kwMonths, setKwMonths] = useState<string[]>(availableMonthsAsc);
   const [kwStartDate, setKwStartDate] = useState<string>('');
   const [kwEndDate, setKwEndDate] = useState<string>('');
+  const [kwSearchQuery, setKwSearchQuery] = useState<string>('');
 
   // Tab 4 Daily Tracker
   const [trackerMonth, setTrackerMonth] = useState<string>('');
@@ -248,6 +263,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     { label: 'City & Region', icon: MapPin },
     { label: 'Ad & Campaign', icon: Target },
     { label: 'SKU & Insights', icon: ShoppingBag },
+    { label: 'Inventory & Cover', icon: Package },
   ];
 
   return (
@@ -305,14 +321,21 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {rawSubTab === 0 && (
             <div className="tab-panel-animate">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                <div>
-                  <label className="form-label">Select Uploaded File to Preview</label>
-                  <select
-                    className="form-select"
-                    value={activeRawFile}
-                    onChange={(e) => setSelRawFile(e.target.value)}
-                  >
+              {fileNames.length === 0 ? (
+                <div className="notice-info">
+                  Upload Ad Campaign Reports to inspect raw Ad workbook sheets, or switch to
+                  &quot;Overall Sales Raw Filter &amp; Overview&quot; / &quot;Inventory &amp; Cover&quot;.
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <label className="form-label">Select Uploaded File to Preview</label>
+                      <select
+                        className="form-select"
+                        value={activeRawFile}
+                        onChange={(e) => setSelRawFile(e.target.value)}
+                      >
                     {fileNames.map((fn) => (
                       <option key={fn} value={fn}>
                         {fn}
@@ -369,6 +392,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     <Download size={14} />
                     <span>Download {activeRawSheet} (.xlsx)</span>
                   </button>
+                </>
+              )}
                 </>
               )}
             </div>
@@ -569,12 +594,18 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       {/* TAB 1: TRENDS & CHARTS */}
       {mainTab === 1 && (
         <div key="main-1" className="tab-panel-animate space-y-5">
-          <TrendComboChart
-            title="Monthly Performance Trend: Spends vs. Sales & Ad ROAS"
-            subtitle="Hover over any month bar group to inspect exact Spends, Sales, ROAS, ACOS, and TACOS."
-            data={monthlyTrendSeries}
-            showOverallSales={hasSalesData}
-          />
+          {!hasAdData && !hasSalesData ? (
+            <div className="notice-info">
+              Upload Ad Campaign Reports or Sales Reports to view Monthly and Daily Trends.
+            </div>
+          ) : (
+            <>
+              <TrendComboChart
+                title="Monthly Performance Trend: Spends vs. Sales & Ad ROAS"
+                subtitle="Hover over any month bar group to inspect exact Spends, Sales, ROAS, ACOS, and TACOS."
+                data={monthlyTrendSeries}
+                showOverallSales={hasSalesData}
+              />
 
           <div className="surface-panel p-4 bg-[#F8FAFC]">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-3">
@@ -627,6 +658,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               items={topKeywordBars}
             />
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -805,6 +838,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 return true;
               });
             }
+            const kwQ = kwSearchQuery.trim().toLowerCase();
+            if (kwQ) {
+              kwFiltered = kwFiltered.filter((r) =>
+                String((r as Record<string, any>)[kwCol] ?? '')
+                  .toLowerCase()
+                  .includes(kwQ)
+              );
+            }
             const kwPivot =
               kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
 
@@ -814,7 +855,37 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   Keyword Performance &amp; Comparison
                 </h3>
 
-                <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4 mb-4">
+                <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4 mb-4 space-y-3">
+                  <div>
+                    <label className="form-label">
+                      Search Keywords by Term (e.g., &apos;ab&apos; shows all keywords containing &quot;ab&quot;)
+                    </label>
+                    <div className="relative max-w-md">
+                      <Search
+                        size={14}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        className="form-input"
+                        style={{ paddingLeft: '32px', paddingRight: kwSearchQuery ? '32px' : '12px' }}
+                        value={kwSearchQuery}
+                        onChange={(e) => setKwSearchQuery(e.target.value)}
+                        placeholder="Type any letters or term to filter keywords..."
+                      />
+                      {kwSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setKwSearchQuery('')}
+                          aria-label="Clear keyword search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#1E3A8A] bg-transparent border-0 p-0.5 cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="form-label">Filter by Month(s)</label>
@@ -1669,6 +1740,17 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 7: INVENTORY & STOCK COVER */}
+      {mainTab === 7 && (
+        <InventoryCoverTab
+          inventoryData={inventoryData}
+          salesData={salesData}
+          selectedMonth={selectedMonth}
+          hasSalesData={hasSalesData}
+          onTriggerInventoryUpload={onTriggerInventoryUpload}
+        />
       )}
     </div>
   );

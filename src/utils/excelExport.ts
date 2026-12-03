@@ -16,6 +16,7 @@ const MONEY_COLS = new Set([
   'INDIRECT SALES',
   'GROSS_SALES',
   'TOTAL_AD_SALES',
+  'MRP SALES (₹)',
 ]);
 
 const DECIMAL_COLS = new Set([
@@ -27,6 +28,15 @@ const DECIMAL_COLS = new Set([
   'AOV (₹)',
   'DIRECT ROAS',
   'TOTAL ROAS',
+  'DRR (UNITS/DAY)',
+  'SALES DRR',
+  'INV 30D DRR',
+  'ACTIVE DRR',
+  'MRP DRR',
+  'ORDER RATE/DAY',
+  'MRP ORDER RATE/DAY',
+  'DOH (DAYS)',
+  'TOTAL DOH (+INC)',
 ]);
 
 const PCT_COLS = new Set(['ACOS', 'TACOS', 'T-ACOS', 'SHARE %']);

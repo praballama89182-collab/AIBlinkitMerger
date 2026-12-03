@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { FileSpreadsheet, Plus, Trash2, Upload, X } from 'lucide-react';
+import { FileSpreadsheet, Package, Plus, Trash2, Upload, X } from 'lucide-react';
 
 interface CompactUploadGroupProps {
   title: string;
@@ -227,6 +227,143 @@ export const CompactUploadGroup: React.FC<CompactUploadGroupProps> = ({
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+};
+
+interface SingleInventoryUploadCardProps {
+  file: File | null;
+  accept: string;
+  rowCount: number;
+  skuCount: number;
+  warehouseCount: number;
+  inputRef?: React.RefObject<HTMLInputElement>;
+  onSelectFile: (file: File) => void;
+  onClear: () => void;
+}
+
+export const SingleInventoryUploadCard: React.FC<SingleInventoryUploadCardProps> = ({
+  file,
+  accept,
+  rowCount,
+  skuCount,
+  warehouseCount,
+  inputRef,
+  onSelectFile,
+  onClear,
+}) => {
+  const internalRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const openPicker = () => {
+    if (inputRef?.current) {
+      inputRef.current.click();
+    } else {
+      internalRef.current?.click();
+    }
+  };
+
+  return (
+    <div
+      className={`surface-panel px-4 py-3 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+        dragOver ? 'border-[#1D4ED8] bg-[#EFF6FF]/70' : ''
+      }`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const dropped = e.dataTransfer.files?.[0];
+        if (dropped) onSelectFile(dropped);
+      }}
+    >
+      <input
+        ref={inputRef ?? internalRef}
+        type="file"
+        accept={accept}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          if (picked) onSelectFile(picked);
+          e.target.value = '';
+        }}
+      />
+
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-[#1E3A8A] border border-[#1E40AF] text-white">
+          <Package size={16} />
+        </div>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-sm font-bold text-[#0F172A] m-0">
+              Inventory Report (.xlsx)
+            </h2>
+            <span
+              className={`text-[11px] font-bold px-1.5 py-0.5 rounded tabular-nums border shrink-0 ${
+                file
+                  ? 'bg-[#DBEAFE] text-[#1E3A8A] border-[#93C5FD]'
+                  : 'bg-[#F1F5F9] text-slate-600 border-slate-200'
+              }`}
+            >
+              {file ? '1/1 Loaded' : '0/1 File'}
+            </span>
+          </div>
+          <p className="text-[11.5px] text-slate-500 m-0 truncate">
+            {file && rowCount > 0
+              ? `${rowCount.toLocaleString('en-US')} rows · ${skuCount.toLocaleString('en-US')} SKUs · ${warehouseCount} warehouses mapped for DRR & DOH cover`
+              : 'Drop or upload one Blinkit Inventory .xlsx file to map regional stock, DRR, DOH & depletion velocity'}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        {file ? (
+          <>
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#EFF6FF] border border-[#93C5FD] max-w-[300px]">
+              <span
+                className="text-xs font-bold text-[#1E3A8A] truncate"
+                title={file.name}
+              >
+                {file.name}
+              </span>
+              <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                {formatBytes(file.size)}
+              </span>
+              <button
+                type="button"
+                onClick={onClear}
+                title="Remove Inventory File"
+                aria-label="Remove Inventory File"
+                className="text-slate-400 hover:text-[#1E3A8A] bg-transparent border-0 p-0.5 rounded cursor-pointer shrink-0"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ minHeight: '32px', padding: '4px 10px', fontSize: '12px' }}
+              onClick={openPicker}
+            >
+              <Upload size={13} />
+              <span>Replace</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ minHeight: '32px', padding: '5px 13px', fontSize: '12.5px' }}
+            onClick={openPicker}
+          >
+            <Upload size={13} />
+            <span>Upload Inventory (.xlsx)</span>
+          </button>
+        )}
       </div>
     </div>
   );

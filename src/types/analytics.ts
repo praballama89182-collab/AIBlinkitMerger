@@ -80,3 +80,40 @@ export interface PieDatum {
   aov: number;
   percent: number;
 }
+
+export interface InventoryRow extends DataRow {
+  itemId: string;
+  itemName: string;
+  brandName: string;
+  upc: string;
+  uom: string;
+  warehouseId: string;
+  warehouseName: string;
+  warehouseCity: string;
+  region: string;
+  zone: string;
+  netScheduled: number;
+  incomingScheduled: number;
+  recalledInventory: number;
+  totalSellable: number;
+  warehouseStock: number;
+  inBetweenStock: number;
+  darkstoreStock: number;
+  totalUnsellable: number;
+  damaged: number;
+  lost: number;
+  expired: number;
+  nearExpiry: number;
+  unitsSold7d: number;
+  unitsSold15d: number;
+  unitsSold30d: number;
+  remarks: string;
+}
+
+export interface ParsedInventoryDataset {
+  rows: InventoryRow[];
+  columns: string[];
+  fileName: string;
+  sheetName: string;
+  errors: string[];
+}

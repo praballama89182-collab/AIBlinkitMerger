@@ -6,7 +6,8 @@ export type NavSection =
   | 'overview'
   | 'trends'
   | 'mom'
-  | 'insights';
+  | 'insights'
+  | 'inventory';
 
 interface HeaderProps {
   activeSection: NavSection;
@@ -29,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'trends', label: 'Trends' },
     { id: 'mom', label: 'MoM Analytics' },
     { id: 'insights', label: 'Insights' },
+    { id: 'inventory', label: 'Inventory' },
   ];
 
   return (

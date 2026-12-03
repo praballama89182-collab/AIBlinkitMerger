@@ -2,7 +2,9 @@ import * as XLSX from 'xlsx';
 import type {
   AdRow,
   DataRow,
+  InventoryRow,
   ParsedAdDataset,
+  ParsedInventoryDataset,
   ParsedSalesDataset,
   SalesRow,
 } from '../types/analytics';
@@ -192,10 +194,33 @@ export async function parseSalesFiles(files: File[]): Promise<ParsedSalesDataset
   }
 
   const cols = Array.from(colSet);
-  const dateCand = ['Order Date', 'date', 'Date', 'ORDER_DATE'].find((c) => cols.includes(c)) ?? null;
-  const grossCand =
-    ['Total Gross Bill Amount', 'Gross Amount', 'Total Amount', 'Bill Amount'].find((c) => cols.includes(c)) ?? null;
-  const qtyCand = ['Quantity', 'Qty', 'Units'].find((c) => cols.includes(c)) ?? null;
+  const findSalesCol = (candidates: string[]): string | null => {
+    for (const cand of candidates) {
+      const exact = cols.find((c) => c.trim() === cand);
+      if (exact) return exact;
+    }
+    for (const cand of candidates) {
+      const ci = cols.find((c) => c.trim().toLowerCase() === cand.toLowerCase());
+      if (ci) return ci;
+    }
+    return null;
+  };
+
+  const dateCand = findSalesCol(['Order Date', 'Order_Date', 'date', 'Date', 'ORDER_DATE', 'Sales Date', 'Day']);
+  const grossCand = findSalesCol([
+    'Total Gross Bill Amount',
+    'Gross Bill Amount',
+    'Gross Amount',
+    'Total Amount',
+    'Bill Amount',
+    'Gross Sales',
+    'Total Sales',
+    'Sales Amount',
+    'Net Amount',
+    'Revenue',
+  ]);
+  const priceCand = findSalesCol(['Selling Price (Rs)', 'Selling Price', 'MRP (Rs)', 'MRP', 'Price']);
+  const qtyCand = findSalesCol(['Quantity', 'Qty', 'Units', 'Units Sold', 'Item Quantity', 'Total Quantity']);
 
   for (const row of allRows) {
     if (dateCand) {
@@ -211,8 +236,14 @@ export async function parseSalesFiles(files: File[]): Promise<ParsedSalesDataset
       row.Day = null;
     }
 
-    row._gross_amt = grossCand ? parseRobustNumeric(row[grossCand]) : 0.0;
     row._qty = qtyCand ? parseRobustNumeric(row[qtyCand]) : 1.0;
+    if (grossCand) {
+      row._gross_amt = parseRobustNumeric(row[grossCand]);
+    } else if (priceCand) {
+      row._gross_amt = parseRobustNumeric(row[priceCand]) * row._qty;
+    } else {
+      row._gross_amt = 0.0;
+    }
   }
 
   return {
@@ -435,3 +466,300 @@ export async function parseAdFiles(files: File[]): Promise<ParsedAdDataset> {
     errors,
   };
 }
+
+const WAREHOUSE_HUB_LOOKUP: Array<{
+  keywords: string[];
+  city: string;
+  region: string;
+  zone: string;
+}> = [
+  { keywords: ['kundli'], city: 'Kundli', region: 'Haryana', zone: 'North' },
+  { keywords: ['faridabad'], city: 'Faridabad', region: 'Haryana', zone: 'North' },
+  { keywords: ['gurugram', 'gurgaon'], city: 'Gurugram', region: 'Haryana', zone: 'North' },
+  { keywords: ['manesar', 'sonipat', 'panipat', 'ambala', 'panchkula', 'rohtak', 'hisar'], city: 'Haryana Hub', region: 'Haryana', zone: 'North' },
+  { keywords: ['new delhi', 'delhi', 'okhla', 'dwarka', 'rohini', 'narela', 'bawana', 'patparganj'], city: 'Delhi', region: 'Delhi', zone: 'North' },
+  { keywords: ['greater noida', 'noida'], city: 'Noida', region: 'Uttar Pradesh', zone: 'North' },
+  { keywords: ['ghaziabad'], city: 'Ghaziabad', region: 'Uttar Pradesh', zone: 'North' },
+  { keywords: ['lucknow'], city: 'Lucknow', region: 'Uttar Pradesh', zone: 'North' },
+  { keywords: ['kanpur', 'agra', 'varanasi', 'meerut', 'prayagraj'], city: 'UP Hub', region: 'Uttar Pradesh', zone: 'North' },
+  { keywords: ['chandigarh'], city: 'Chandigarh', region: 'Chandigarh', zone: 'North' },
+  { keywords: ['zirakpur', 'mohali', 'ludhiana', 'jalandhar', 'amritsar', 'patiala'], city: 'Punjab Hub', region: 'Punjab', zone: 'North' },
+  { keywords: ['jaipur', 'jodhpur', 'udaipur', 'kota', 'bhiwadi'], city: 'Jaipur', region: 'Rajasthan', zone: 'North' },
+  { keywords: ['dehradun', 'haridwar'], city: 'Dehradun', region: 'Uttarakhand', zone: 'North' },
+  { keywords: ['hyderabad', 'secunderabad', 'shamshabad', 'medchal', 'patancheru'], city: 'Hyderabad', region: 'Telangana', zone: 'South' },
+  { keywords: ['bengaluru', 'bangalore', 'hoskote', 'nelamangala', 'whitefield'], city: 'Bengaluru', region: 'Karnataka', zone: 'South' },
+  { keywords: ['mysuru', 'mysore', 'mangaluru'], city: 'Karnataka Hub', region: 'Karnataka', zone: 'South' },
+  { keywords: ['chennai', 'sriperumbudur', 'coimbatore', 'madurai', 'hosur'], city: 'Chennai', region: 'Tamil Nadu', zone: 'South' },
+  { keywords: ['kochi', 'ernakulam', 'thiruvananthapuram', 'kozhikode'], city: 'Kochi', region: 'Kerala', zone: 'South' },
+  { keywords: ['vijayawada', 'visakhapatnam', 'tirupati'], city: 'Andhra Hub', region: 'Andhra Pradesh', zone: 'South' },
+  { keywords: ['pune', 'chakan', 'talegaon', 'ranjangaon'], city: 'Pune', region: 'Maharashtra', zone: 'West' },
+  { keywords: ['navi mumbai', 'mumbai', 'bhiwandi', 'thane', 'taloja'], city: 'Mumbai', region: 'Maharashtra', zone: 'West' },
+  { keywords: ['nagpur', 'nashik', 'aurangabad'], city: 'Maharashtra Hub', region: 'Maharashtra', zone: 'West' },
+  { keywords: ['ahmedabad', 'sanand'], city: 'Ahmedabad', region: 'Gujarat', zone: 'West' },
+  { keywords: ['surat', 'vadodara', 'rajkot'], city: 'Gujarat Hub', region: 'Gujarat', zone: 'West' },
+  { keywords: ['goa', 'panaji'], city: 'Goa', region: 'Goa', zone: 'West' },
+  { keywords: ['indore', 'bhopal'], city: 'Indore', region: 'Madhya Pradesh', zone: 'Central' },
+  { keywords: ['raipur'], city: 'Raipur', region: 'Chhattisgarh', zone: 'Central' },
+  { keywords: ['kolkata', 'howrah', 'dankuni', 'uluberia'], city: 'Kolkata', region: 'West Bengal', zone: 'East' },
+  { keywords: ['siliguri'], city: 'Siliguri', region: 'West Bengal', zone: 'East' },
+  { keywords: ['patna'], city: 'Patna', region: 'Bihar', zone: 'East' },
+  { keywords: ['bhubaneswar', 'cuttack'], city: 'Bhubaneswar', region: 'Odisha', zone: 'East' },
+  { keywords: ['ranchi', 'jamshedpur'], city: 'Ranchi', region: 'Jharkhand', zone: 'East' },
+  { keywords: ['guwahati'], city: 'Guwahati', region: 'Assam', zone: 'East' },
+];
+
+export function resolveWarehouseLocation(warehouseName: string): {
+  warehouseCity: string;
+  region: string;
+  zone: string;
+} {
+  const clean = String(warehouseName || '').trim();
+  if (!clean) {
+    return { warehouseCity: 'Unspecified', region: 'Unspecified', zone: 'Other' };
+  }
+  const low = clean.toLowerCase();
+  for (const entry of WAREHOUSE_HUB_LOOKUP) {
+    for (const kw of entry.keywords) {
+      if (low.includes(kw)) {
+        const matchedCity =
+          entry.city.endsWith('Hub') ? toTitleCase(kw) : entry.city;
+        return {
+          warehouseCity: matchedCity,
+          region: entry.region,
+          zone: entry.zone,
+        };
+      }
+    }
+  }
+  const fallbackCity = clean
+    .replace(/\s*-\s*feeder(\s*warehouse)?/gi, '')
+    .replace(/\s+feeder(\s*warehouse)?/gi, '')
+    .replace(/\s+[a-z]\d+$/i, '')
+    .trim() || clean;
+  return {
+    warehouseCity: toTitleCase(fallbackCity),
+    region: toTitleCase(fallbackCity),
+    zone: 'Other',
+  };
+}
+
+export function normalizeIdString(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return '';
+    return Math.abs(val % 1) < 1e-9 ? val.toFixed(0) : String(val);
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  if (/^\d+\.0+$/.test(s)) {
+    return s.replace(/\.0+$/, '');
+  }
+  return s;
+}
+
+export async function parseInventoryFile(file: File): Promise<ParsedInventoryDataset> {
+  const errors: string[] = [];
+  const rowsOut: InventoryRow[] = [];
+  let chosenSheet = '';
+  let chosenColumns: string[] = [];
+
+  try {
+    const wb = await readWorkbookFromFile(file);
+    const sheetsToCheck = file.name.toLowerCase().endsWith('.csv')
+      ? [wb.SheetNames[0]].filter(Boolean)
+      : wb.SheetNames;
+
+    for (const sName of sheetsToCheck) {
+      const ws = wb.Sheets[sName];
+      if (!ws) continue;
+
+      const aoa = XLSX.utils.sheet_to_json<any[]>(ws, {
+        header: 1,
+        defval: null,
+        raw: true,
+      });
+      if (aoa.length === 0) continue;
+
+      // Scan top 10 rows to locate the actual column header row (handles 2-row merged headers)
+      let headerRowIdx = -1;
+      for (let rIdx = 0; rIdx < Math.min(10, aoa.length); rIdx++) {
+        const rowCells = (aoa[rIdx] || []).map((c) =>
+          c !== null && c !== undefined ? String(c).trim().toLowerCase() : ''
+        );
+        const hits = [
+          'item id',
+          'item_id',
+          'item name',
+          'product name',
+          'warehouse facility name',
+          'warehouse facility id',
+          'total sellable',
+          'darkstore',
+        ].filter((marker) => rowCells.some((cell) => cell === marker || cell.includes(marker)));
+        if (hits.length >= 2) {
+          headerRowIdx = rIdx;
+          break;
+        }
+      }
+
+      if (headerRowIdx === -1) continue;
+
+      const rawHeaders = (aoa[headerRowIdx] || []).map((c, idx) =>
+        c !== null && c !== undefined && String(c).trim() !== ''
+          ? String(c).trim()
+          : `Column_${idx + 1}`
+      );
+
+      // Deduplicate column header names if any appear twice
+      const seenHeaders = new Map<string, number>();
+      const headers = rawHeaders.map((h) => {
+        const count = seenHeaders.get(h) ?? 0;
+        seenHeaders.set(h, count + 1);
+        return count === 0 ? h : `${h} (${count + 1})`;
+      });
+
+      const findHeader = (candidates: string[]) => {
+        for (const cand of candidates) {
+          const exact = headers.find((h) => h.toLowerCase() === cand.toLowerCase());
+          if (exact) return exact;
+        }
+        for (const cand of candidates) {
+          const partial = headers.find((h) => h.toLowerCase().includes(cand.toLowerCase()));
+          if (partial) return partial;
+        }
+        return null;
+      };
+
+      const colItemId = findHeader(['Item ID', 'Item Id', 'item_id', 'SKU ID', 'Product ID']);
+      const colItemName = findHeader(['Item Name', 'Product Name', 'item_name', 'Product']);
+      const colBrand = findHeader(['Brand Name', 'Brand', 'Franchise']);
+      const colUpc = findHeader(['UPC', 'EAN', 'Barcode']);
+      const colUom = findHeader(['UoM', 'UOM', 'Unit']);
+      const colWhId = findHeader(['Warehouse Facility ID', 'Facility ID', 'Warehouse ID']);
+      const colWhName = findHeader([
+        'Warehouse Facility Name',
+        'Facility Name',
+        'Warehouse Name',
+        'Feeder Name',
+      ]);
+      const colNetSched = findHeader(['Net scheduled inventory', 'Net scheduled']);
+      const colIncSched = findHeader(['Incoming scheduled inventory', 'Incoming scheduled', 'Incoming']);
+      const colRecalled = findHeader(['Recalled inventory', 'Recalled']);
+      const colTotalSell = findHeader(['Total sellable', 'Sellable inventory', 'Total Sellable']);
+      const colWhStock =
+        headers.find((h) => ['warehouse', 'warehouse stock', 'wh stock'].includes(h.toLowerCase())) ??
+        null;
+      const colInBetween = findHeader(['In-between', 'In Between', 'In-transit', 'Transit']);
+      const colDarkstore = findHeader(['Darkstore', 'Dark store', 'Darkstore Stock']);
+      const colTotalUnsell = findHeader(['Total unsellable', 'Unsellable inventory']);
+      const colDamaged = findHeader(['Damaged']);
+      const colLost = findHeader(['Lost']);
+      const colExpired = findHeader(['Expired']);
+      const colNearExpiry = findHeader(['Near Expiry', 'Near-Expiry']);
+      const colSold7 = findHeader(['Last 7 days', 'Last 7 Days', '7 days']);
+      const colSold15 = findHeader(['Last 15 days', 'Last 15 Days', '15 days']);
+      const colSold30 = findHeader(['Last 30 days', 'Last 30 Days', '30 days']);
+      const colRemarks = findHeader(['Remarks', 'Remark']);
+
+      chosenSheet = sName;
+      chosenColumns = headers;
+
+      for (let rIdx = headerRowIdx + 1; rIdx < aoa.length; rIdx++) {
+        const arr = aoa[rIdx] || [];
+        const hasAnyValue = arr.some(
+          (v) => v !== null && v !== undefined && String(v).trim() !== ''
+        );
+        if (!hasAnyValue) continue;
+
+        const rawObj: DataRow = {};
+        headers.forEach((h, idx) => {
+          rawObj[h] = arr[idx] ?? null;
+        });
+
+        const itemId = colItemId ? normalizeIdString(rawObj[colItemId]) : '';
+        const itemName =
+          colItemName && rawObj[colItemName] != null
+            ? String(rawObj[colItemName]).trim()
+            : '';
+
+        if (!itemId && !itemName) continue;
+        if (itemId.toLowerCase() === 'total' || itemName.toLowerCase() === 'grand total') {
+          continue;
+        }
+
+        const warehouseName =
+          colWhName && rawObj[colWhName] != null ? String(rawObj[colWhName]).trim() : 'Unspecified';
+        const loc = resolveWarehouseLocation(warehouseName);
+
+        const warehouseStock = colWhStock ? parseRobustNumeric(rawObj[colWhStock]) : 0;
+        const inBetweenStock = colInBetween ? parseRobustNumeric(rawObj[colInBetween]) : 0;
+        const darkstoreStock = colDarkstore ? parseRobustNumeric(rawObj[colDarkstore]) : 0;
+        const totalSellableRaw = colTotalSell ? parseRobustNumeric(rawObj[colTotalSell]) : 0;
+        const totalSellable =
+          colTotalSell ? totalSellableRaw : warehouseStock + inBetweenStock + darkstoreStock;
+
+        const damaged = colDamaged ? parseRobustNumeric(rawObj[colDamaged]) : 0;
+        const lost = colLost ? parseRobustNumeric(rawObj[colLost]) : 0;
+        const expired = colExpired ? parseRobustNumeric(rawObj[colExpired]) : 0;
+        const nearExpiry = colNearExpiry ? parseRobustNumeric(rawObj[colNearExpiry]) : 0;
+        const totalUnsellableRaw = colTotalUnsell
+          ? parseRobustNumeric(rawObj[colTotalUnsell])
+          : damaged + lost + expired + nearExpiry;
+
+        const netScheduled = colNetSched ? parseRobustNumeric(rawObj[colNetSched]) : 0;
+        const incomingScheduled = colIncSched ? parseRobustNumeric(rawObj[colIncSched]) : 0;
+        const recalledInventory = colRecalled ? parseRobustNumeric(rawObj[colRecalled]) : 0;
+
+        rowsOut.push({
+          ...rawObj,
+          itemId: itemId || itemName,
+          itemName: itemName || itemId,
+          brandName: colBrand && rawObj[colBrand] != null ? String(rawObj[colBrand]).trim() : '',
+          upc: colUpc ? normalizeIdString(rawObj[colUpc]) : '',
+          uom: colUom && rawObj[colUom] != null ? String(rawObj[colUom]).trim() : '',
+          warehouseId: colWhId ? normalizeIdString(rawObj[colWhId]) : '',
+          warehouseName,
+          warehouseCity: loc.warehouseCity,
+          region: loc.region,
+          zone: loc.zone,
+          netScheduled,
+          incomingScheduled,
+          recalledInventory,
+          totalSellable,
+          warehouseStock,
+          inBetweenStock,
+          darkstoreStock,
+          totalUnsellable: totalUnsellableRaw,
+          damaged,
+          lost,
+          expired,
+          nearExpiry,
+          unitsSold7d: colSold7 ? parseRobustNumeric(rawObj[colSold7]) : 0,
+          unitsSold15d: colSold15 ? parseRobustNumeric(rawObj[colSold15]) : 0,
+          unitsSold30d: colSold30 ? parseRobustNumeric(rawObj[colSold30]) : 0,
+          remarks:
+            colRemarks && rawObj[colRemarks] != null ? String(rawObj[colRemarks]).trim() : '--',
+        });
+      }
+
+      if (rowsOut.length > 0) break;
+    }
+
+    if (rowsOut.length === 0) {
+      errors.push(
+        `No valid Inventory rows detected in ${file.name}. Ensure the sheet includes Item ID, Item Name, Warehouse Facility Name, and Sellable inventory columns.`
+      );
+    }
+  } catch (err: any) {
+    errors.push(`Error reading inventory file ${file.name}: ${err?.message || String(err)}`);
+  }
+
+  return {
+    rows: rowsOut,
+    columns: chosenColumns,
+    fileName: file.name,
+    sheetName: chosenSheet,
+    errors,
+  };
+}
+

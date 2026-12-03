@@ -2,18 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, FileSpreadsheet, Upload } from 'lucide-react';
 import { DashboardTabs } from './components/DashboardTabs';
 import { copyTextSafe } from './components/DataTable';
-import { CompactUploadGroup } from './components/FileUploadSlot';
+import { CompactUploadGroup, SingleInventoryUploadCard } from './components/FileUploadSlot';
 import { Header, type NavSection } from './components/Header';
-import type { ParsedAdDataset, ParsedSalesDataset } from './types/analytics';
+import type {
+  ParsedAdDataset,
+  ParsedInventoryDataset,
+  ParsedSalesDataset,
+} from './types/analytics';
 import { buildMasterWorkbookSheets, getCalendarMonthsAsc, round2 } from './utils/analytics';
 import { exportMultiSheetWorkbook, triggerExcelDownload } from './utils/excelExport';
-import { parseAdFiles, parseSalesFiles } from './utils/parsers';
+import { parseAdFiles, parseInventoryFile, parseSalesFiles } from './utils/parsers';
 
 const FILE_ACCEPT = '.csv,.xlsx,.xls,.xlsb,.xlsm';
 
 export function App() {
   const [adSlots, setAdSlots] = useState<Array<File | null>>([null, null, null, null, null]);
   const [salesSlots, setSalesSlots] = useState<Array<File | null>>([null, null, null, null, null]);
+  const [inventoryFile, setInventoryFile] = useState<File | null>(null);
 
   const [adData, setAdData] = useState<ParsedAdDataset | null>(null);
   const [salesData, setSalesData] = useState<ParsedSalesDataset>({
@@ -21,6 +26,7 @@ export function App() {
     columns: [],
     errors: [],
   });
+  const [inventoryData, setInventoryData] = useState<ParsedInventoryDataset | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>('All Months');
   const [isExportingMaster, setIsExportingMaster] = useState(false);
@@ -35,6 +41,7 @@ export function App() {
   const exportSectionRef = useRef<HTMLElement>(null);
   const batchAdInputRef = useRef<HTMLInputElement>(null);
   const batchSalesInputRef = useRef<HTMLInputElement>(null);
+  const inventoryInputRef = useRef<HTMLInputElement>(null);
 
   const uploadedAdFiles = useMemo(
     () => adSlots.filter((f): f is File => f !== null),
@@ -81,10 +88,39 @@ export function App() {
     };
   }, [uploadedAdFiles]);
 
+  const hasAdDataRef = useRef(false);
+  hasAdDataRef.current = Boolean(adData && adData.finalDf.length > 0);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!inventoryFile) {
+      setInventoryData(null);
+      return;
+    }
+    setIsParsing(true);
+    parseInventoryFile(inventoryFile).then((res) => {
+      if (!cancelled) {
+        setInventoryData(res);
+        setIsParsing(false);
+        if (res.rows.length > 0 && !hasAdDataRef.current) {
+          setMainTab(7);
+          setActiveNav('inventory');
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inventoryFile]);
+
   const availableMonthsAsc = useMemo(() => {
-    if (!adData || adData.finalDf.length === 0) return [];
-    return getCalendarMonthsAsc(adData.finalDf);
-  }, [adData]);
+    const adMonths =
+      adData && adData.finalDf.length > 0 ? getCalendarMonthsAsc(adData.finalDf) : [];
+    const salesMonths =
+      salesData.masterSalesDf.length > 0 ? getCalendarMonthsAsc(salesData.masterSalesDf) : [];
+    const combined = Array.from(new Set([...adMonths, ...salesMonths]));
+    return combined;
+  }, [adData, salesData.masterSalesDf]);
 
   const effectiveSelectedMonth =
     selectedMonth === 'All Months' || availableMonthsAsc.includes(selectedMonth)
@@ -107,6 +143,18 @@ export function App() {
   const hasAnalyzedData = Boolean(
     uploadedAdFiles.length > 0 && adData && adData.finalDf.length > 0
   );
+
+  const hasInventoryData = Boolean(inventoryData && inventoryData.rows.length > 0);
+  const hasAnyDashboardData = hasAnalyzedData || hasInventoryData || hasSalesData;
+
+  const inventoryStats = useMemo(() => {
+    if (!inventoryData || inventoryData.rows.length === 0) {
+      return { skuCount: 0, warehouseCount: 0 };
+    }
+    const skus = new Set(inventoryData.rows.map((r) => r.itemId));
+    const whs = new Set(inventoryData.rows.map((r) => r.warehouseName));
+    return { skuCount: skus.size, warehouseCount: whs.size };
+  }, [inventoryData]);
 
   const kpis = useMemo(() => {
     const totalAdSales = round2(filteredDf.reduce((s, r) => s + r._sales, 0));
@@ -145,13 +193,30 @@ export function App() {
 
   const masterSheets = useMemo(() => {
     if (!adData || adData.finalDf.length === 0) return [];
-    return buildMasterWorkbookSheets(
+    const sheets = buildMasterWorkbookSheets(
       adData.finalDf,
       adData.columns,
       salesData.masterSalesDf,
       adData.consolidatedRawTabs
     );
-  }, [adData, salesData.masterSalesDf]);
+    if (inventoryData && inventoryData.rows.length > 0) {
+      const cols = inventoryData.columns.length > 0
+        ? inventoryData.columns
+        : Object.keys(inventoryData.rows[0]);
+      sheets.push({
+        sheetName: 'Inventory Dump',
+        columns: cols,
+        rows: inventoryData.rows.map((r) => {
+          const obj: Record<string, any> = {};
+          cols.forEach((c) => {
+            obj[c] = r[c] ?? null;
+          });
+          return obj;
+        }),
+      });
+    }
+    return sheets;
+  }, [adData, salesData.masterSalesDf, inventoryData]);
 
   const assignFilesIntoSlots = (
     prev: Array<File | null>,
@@ -235,7 +300,7 @@ export function App() {
       uploadsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    if (!hasAnalyzedData) {
+    if (!hasAnyDashboardData) {
       uploadsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -250,6 +315,9 @@ export function App() {
     } else if (section === 'insights') {
       setMainTab(6);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (section === 'inventory') {
+      setMainTab(7);
+      analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
@@ -258,6 +326,7 @@ export function App() {
     if (idx === 1) setActiveNav('trends');
     else if (idx === 2) setActiveNav('mom');
     else if (idx === 6) setActiveNav('insights');
+    else if (idx === 7) setActiveNav('inventory');
     else setActiveNav('overview');
   };
 
@@ -294,7 +363,7 @@ export function App() {
             </p>
           </div>
           <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 shrink-0">
-            <span>5 Ad + 5 Sales slots</span>
+            <span>5 Ad + 5 Sales + 1 Inventory</span>
             <span aria-hidden="true">·</span>
             <span>CSV, XLSX, XLS, XLSB, XLSM</span>
             <span aria-hidden="true">·</span>
@@ -303,49 +372,65 @@ export function App() {
         </section>
 
         {/* Compact Boxed Upload Panels */}
-        <section ref={uploadsSectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-4 scroll-mt-20">
-          <CompactUploadGroup
-            title="Ad Campaign Reports"
-            subtitle="Drop or select up to 5 monthly Blinkit Ads files"
-            accentColor="cobalt"
-            slotPrefix="Ad"
-            slots={adSlots}
-            accept={FILE_ACCEPT}
-            batchInputRef={batchAdInputRef}
-            onAssignSlot={(idx, files) =>
-              setAdSlots((prev) => assignFilesIntoSlots(prev, idx, files))
-            }
-            onBatchAssign={(files) => handleBatchAssign(setAdSlots, files)}
-            onClearSlot={(idx) =>
-              setAdSlots((prev) => {
-                const next = [...prev];
-                next[idx] = null;
-                return next;
-              })
-            }
-            onClearAll={() => setAdSlots([null, null, null, null, null])}
-          />
+        <section ref={uploadsSectionRef} className="space-y-4 scroll-mt-20">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <CompactUploadGroup
+              title="Ad Campaign Reports"
+              subtitle="Drop or select up to 5 monthly Blinkit Ads files"
+              accentColor="cobalt"
+              slotPrefix="Ad"
+              slots={adSlots}
+              accept={FILE_ACCEPT}
+              batchInputRef={batchAdInputRef}
+              onAssignSlot={(idx, files) =>
+                setAdSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+              }
+              onBatchAssign={(files) => handleBatchAssign(setAdSlots, files)}
+              onClearSlot={(idx) =>
+                setAdSlots((prev) => {
+                  const next = [...prev];
+                  next[idx] = null;
+                  return next;
+                })
+              }
+              onClearAll={() => setAdSlots([null, null, null, null, null])}
+            />
 
-          <CompactUploadGroup
-            title="Overall Sales Reports"
-            subtitle="Unlock TACOS, TROAS, Daily Tracker, SKU & Region insights"
-            accentColor="sky"
-            slotPrefix="Sales"
-            slots={salesSlots}
+            <CompactUploadGroup
+              title="Overall Sales Reports"
+              subtitle="Unlock TACOS, TROAS, Daily Tracker, SKU & DRR cover"
+              accentColor="sky"
+              slotPrefix="Sales"
+              slots={salesSlots}
+              accept={FILE_ACCEPT}
+              batchInputRef={batchSalesInputRef}
+              onAssignSlot={(idx, files) =>
+                setSalesSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+              }
+              onBatchAssign={(files) => handleBatchAssign(setSalesSlots, files)}
+              onClearSlot={(idx) =>
+                setSalesSlots((prev) => {
+                  const next = [...prev];
+                  next[idx] = null;
+                  return next;
+                })
+              }
+              onClearAll={() => setSalesSlots([null, null, null, null, null])}
+            />
+          </div>
+
+          <SingleInventoryUploadCard
+            file={inventoryFile}
             accept={FILE_ACCEPT}
-            batchInputRef={batchSalesInputRef}
-            onAssignSlot={(idx, files) =>
-              setSalesSlots((prev) => assignFilesIntoSlots(prev, idx, files))
-            }
-            onBatchAssign={(files) => handleBatchAssign(setSalesSlots, files)}
-            onClearSlot={(idx) =>
-              setSalesSlots((prev) => {
-                const next = [...prev];
-                next[idx] = null;
-                return next;
-              })
-            }
-            onClearAll={() => setSalesSlots([null, null, null, null, null])}
+            rowCount={inventoryData?.rows.length ?? 0}
+            skuCount={inventoryStats.skuCount}
+            warehouseCount={inventoryStats.warehouseCount}
+            inputRef={inventoryInputRef}
+            onSelectFile={(f) => setInventoryFile(f)}
+            onClear={() => {
+              setInventoryFile(null);
+              setInventoryData(null);
+            }}
           />
         </section>
 
@@ -366,64 +451,85 @@ export function App() {
             {err}
           </div>
         ))}
+        {inventoryData?.errors.map((err, i) => (
+          <div key={`ierr-${i}`} className="notice-error">
+            {err}
+          </div>
+        ))}
 
         {/* Main Analytics Content */}
-        {hasAnalyzedData && adData ? (
+        {hasAnyDashboardData ? (
           <>
             {/* Overview & KPI Strip */}
             <section ref={overviewSectionRef} className="space-y-4 scroll-mt-20">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
-                    Overall Campaign Performance
+                    {hasAnalyzedData
+                      ? 'Overall Campaign Performance'
+                      : hasInventoryData
+                        ? 'Inventory & Sales Coverage Overview'
+                        : 'Overall Sales Performance'}
                   </h2>
                   <div className="text-xs text-slate-500 mt-1 tabular-nums selectable-text">
-                    {filteredDf.length.toLocaleString('en-US')} Ad rows
-                    {hasSalesData && (
+                    {hasAnalyzedData && `${filteredDf.length.toLocaleString('en-US')} Ad rows`}
+                    {hasAnalyzedData && (hasSalesData || hasInventoryData) && (
+                      <span aria-hidden="true"> · </span>
+                    )}
+                    {hasSalesData &&
+                      `${salesData.masterSalesDf.length.toLocaleString('en-US')} Sales rows`}
+                    {hasSalesData && hasInventoryData && <span aria-hidden="true"> · </span>}
+                    {hasInventoryData &&
+                      `${inventoryData!.rows.length.toLocaleString('en-US')} Inventory rows (${inventoryStats.skuCount} SKUs)`}
+                    {availableMonthsAsc.length > 0 && (
                       <>
                         <span aria-hidden="true"> · </span>
-                        {salesData.masterSalesDf.length.toLocaleString('en-US')} Sales rows
+                        {availableMonthsAsc.length}{' '}
+                        {availableMonthsAsc.length === 1 ? 'Month' : 'Months'}
                       </>
                     )}
-                    <span aria-hidden="true"> · </span>
-                    {availableMonthsAsc.length}{' '}
-                    {availableMonthsAsc.length === 1 ? 'Month' : 'Months'}
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 w-full md:w-auto">
-                  <div className="w-full sm:w-64">
-                    <label className="form-label">Dashboard Month Filter</label>
-                    <select
-                      className="form-select"
-                      value={effectiveSelectedMonth}
-                      onChange={(e) => setSelectedMonth(e.target.value)}
-                    >
-                      <option value="All Months">All Months</option>
-                      {availableMonthsAsc.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ minHeight: '36px' }}
-                    onClick={handleCopySummary}
-                  >
-                    {copiedSummary ? (
-                      <Check size={14} className="text-[#1D4ED8]" />
-                    ) : (
-                      <Copy size={14} />
+                {(availableMonthsAsc.length > 0 || hasAnalyzedData) && (
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 w-full md:w-auto">
+                    {availableMonthsAsc.length > 0 && (
+                      <div className="w-full sm:w-64">
+                        <label className="form-label">Dashboard Month Filter</label>
+                        <select
+                          className="form-select"
+                          value={effectiveSelectedMonth}
+                          onChange={(e) => setSelectedMonth(e.target.value)}
+                        >
+                          <option value="All Months">All Months</option>
+                          {availableMonthsAsc.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     )}
-                    <span>{copiedSummary ? 'Copied Summary' : 'Copy Summary'}</span>
-                  </button>
-                </div>
+                    {hasAnalyzedData && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ minHeight: '36px' }}
+                        onClick={handleCopySummary}
+                      >
+                        {copiedSummary ? (
+                          <Check size={14} className="text-[#1D4ED8]" />
+                        ) : (
+                          <Copy size={14} />
+                        )}
+                        <span>{copiedSummary ? 'Copied Summary' : 'Copy Summary'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {hasSalesData ? (
+              {hasAnalyzedData && hasSalesData ? (
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                   <div className="kpi-card">
                     <div className="kpi-label">Ad Sales</div>
@@ -462,7 +568,7 @@ export function App() {
                     <div className="kpi-hint">Estimated budget used</div>
                   </div>
                 </div>
-              ) : (
+              ) : hasAnalyzedData ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="kpi-card">
                     <div className="kpi-label">Ad Sales</div>
@@ -484,7 +590,7 @@ export function App() {
                     <div className="kpi-hint">Ad sales / Spends</div>
                   </div>
                 </div>
-              )}
+              ) : null}
             </section>
 
             {/* Analytical Tabs Section */}
@@ -492,42 +598,46 @@ export function App() {
               <DashboardTabs
                 adData={adData}
                 salesData={salesData}
+                inventoryData={inventoryData}
                 selectedMonth={effectiveSelectedMonth}
                 availableMonthsAsc={availableMonthsAsc}
                 filteredDf={filteredDf}
                 hasSalesData={hasSalesData}
                 mainTab={mainTab}
                 onMainTabChange={handleMainTabChange}
+                onTriggerInventoryUpload={() => inventoryInputRef.current?.click()}
               />
             </section>
 
             {/* Consolidated Master Workbook Export Section */}
-            <section
-              ref={exportSectionRef}
-              className="surface-panel p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-            >
-              <div>
-                <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
-                  Consolidated Master Workbook &amp; Dumps
-                </h2>
-                <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
-                  Included sheets: {masterSheets.map((s) => s.sheetName).join(' · ')}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn-primary shrink-0"
-                disabled={isExportingMaster}
-                onClick={handleMasterExport}
+            {hasAnalyzedData && (
+              <section
+                ref={exportSectionRef}
+                className="surface-panel p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
               >
-                <Download size={15} />
-                <span>
-                  {isExportingMaster
-                    ? 'Preparing Workbook...'
-                    : 'Download Consolidated Master Workbook (.xlsx)'}
-                </span>
-              </button>
-            </section>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
+                    Consolidated Master Workbook &amp; Dumps
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
+                    Included sheets: {masterSheets.map((s) => s.sheetName).join(' · ')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary shrink-0"
+                  disabled={isExportingMaster}
+                  onClick={handleMasterExport}
+                >
+                  <Download size={15} />
+                  <span>
+                    {isExportingMaster
+                      ? 'Preparing Workbook...'
+                      : 'Download Consolidated Master Workbook (.xlsx)'}
+                  </span>
+                </button>
+              </section>
+            )}
           </>
         ) : uploadedAdFiles.length > 0 && !isParsing ? (
           <div className="notice-info">
@@ -544,7 +654,7 @@ export function App() {
             </h2>
             <p className="text-sm text-slate-600 max-w-xl m-0">
               Drop files into the compact boxes above to generate KPIs, trend charts, Month-on-Month
-              pivots, SKU &amp; category analytics, and bordered Excel exports.
+              pivots, SKU &amp; Inventory DRR/DOH cover analytics, and bordered Excel exports.
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -562,6 +672,14 @@ export function App() {
               >
                 <Upload size={15} />
                 <span>Upload Sales Reports</span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => inventoryInputRef.current?.click()}
+              >
+                <Upload size={15} />
+                <span>Upload Inventory (.xlsx)</span>
               </button>
             </div>
           </section>
