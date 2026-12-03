@@ -1,19 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --canvas: #fafaf7;
+  --canvas: #f8fafc;
   --surface: #ffffff;
-  --surface-subtle: #f5f3ea;
-  --surface-tint: #fef9e7;
-  --ink-strong: #18181b;
-  --ink: #3f3f46;
-  --ink-muted: #71717a;
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
-  --brand-yellow: #f8cb46;
-  --brand-yellow-hover: #eab92d;
-  --brand-green: #0c831f;
-  --brand-green-hover: #096918;
+  --surface-subtle: #f1f5f9;
+  --surface-tint: #eff6ff;
+  --ink-strong: #0f172a;
+  --ink: #334155;
+  --ink-muted: #64748b;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --blue-primary: #1d4ed8;
+  --blue-primary-hover: #1e40af;
+  --blue-sky: #0284c7;
+  --blue-sky-hover: #0369a1;
+  --blue-deep: #1e3a8a;
+  --blue-teal: #0891b2;
   --font-arial: Arial, Helvetica, sans-serif;
 }
 
@@ -50,7 +52,7 @@ body {
   font-family: var(--font-arial);
 }
 
-/* Tab Shift Animation (compositor-only, smooth deceleration) */
+/* Smooth Tab Shift Animation (compositor-only) */
 @keyframes tabPanelEnter {
   from {
     opacity: 0;
@@ -67,13 +69,13 @@ body {
   will-change: opacity, transform;
 }
 
-/* Primary Action Button (Blinkit Green) */
+/* Primary Action Button (Royal Cobalt Blue) */
 .btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: var(--brand-green);
+  background: var(--blue-primary);
   color: #ffffff;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -85,12 +87,12 @@ body {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--brand-green-hover);
+  background: var(--blue-primary-hover);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -102,15 +104,15 @@ body {
   cursor: not-allowed;
 }
 
-/* Secondary Accent Button (Blinkit Yellow / Boxed) */
+/* Secondary Accent Button (Cerulean Sky Blue) */
 .btn-accent {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  background: var(--brand-yellow);
-  color: var(--ink-strong);
-  border: 1px solid #e5b72f;
+  background: var(--blue-sky);
+  color: #ffffff;
+  border: 1px solid transparent;
   border-radius: 8px;
   font-family: var(--font-arial);
   font-weight: 700;
@@ -120,11 +122,11 @@ body {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 150ms ease, transform 150ms ease;
+  transition: background-color 180ms ease, transform 150ms ease;
 }
 
 .btn-accent:hover:not(:disabled) {
-  background: var(--brand-yellow-hover);
+  background: var(--blue-sky-hover);
 }
 
 .btn-primary:focus-visible,
@@ -134,7 +136,7 @@ body {
 .subtab-btn:focus-visible,
 .form-select:focus-visible,
 .form-input:focus-visible {
-  outline: 2px solid var(--brand-green);
+  outline: 2px solid var(--blue-primary);
   outline-offset: 2px;
 }
 
@@ -156,12 +158,13 @@ body {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: #a1a1aa;
+  background: var(--surface-tint);
+  border-color: #93c5fd;
+  color: var(--blue-deep);
 }
 
 .btn-secondary:disabled {
@@ -195,10 +198,10 @@ body {
 
 .form-select:hover,
 .form-input:hover {
-  border-color: #a1a1aa;
+  border-color: #60a5fa;
 }
 
-/* Segmented Tabs (Compact Single-Line Blinkit Theme) */
+/* Segmented Tabs (Compact Single-Line Cool Blue Theme) */
 .tabs-bar {
   display: flex;
   flex-wrap: nowrap;
@@ -239,7 +242,7 @@ body {
 }
 
 .tab-btn:hover {
-  color: #14532d;
+  color: var(--blue-deep);
   background: rgba(255, 255, 255, 0.9);
 }
 
@@ -248,11 +251,11 @@ body {
 }
 
 .tab-btn.active {
-  background: var(--brand-yellow);
-  color: #14532d;
-  border-color: #e5b72f;
+  background: var(--blue-primary);
+  color: #ffffff;
+  border-color: var(--blue-primary);
   font-weight: 700;
-  box-shadow: 0 1px 3px rgba(12, 131, 31, 0.14);
+  box-shadow: 0 1px 3px rgba(29, 78, 216, 0.24);
 }
 
 /* Sub-tabs */
@@ -285,9 +288,9 @@ body {
 }
 
 .subtab-btn:hover {
-  border-color: #0c831f;
-  color: #14532d;
-  background: #ecfdf3;
+  border-color: var(--blue-sky);
+  color: var(--blue-deep);
+  background: var(--surface-tint);
 }
 
 .subtab-btn:active {
@@ -295,11 +298,11 @@ body {
 }
 
 .subtab-btn.active {
-  background: var(--brand-green);
+  background: var(--blue-sky);
   color: #ffffff;
-  border-color: var(--brand-green);
+  border-color: var(--blue-sky);
   font-weight: 700;
-  box-shadow: 0 1px 2px rgba(12, 131, 31, 0.2);
+  box-shadow: 0 1px 2px rgba(2, 132, 199, 0.2);
 }
 
 /* Single-elevation surface panel */
@@ -321,11 +324,11 @@ body {
   gap: 3px;
   user-select: text;
   -webkit-user-select: text;
-  transition: border-color 150ms ease;
+  transition: border-color 180ms ease;
 }
 
 .kpi-card:hover {
-  border-color: var(--brand-yellow);
+  border-color: #60a5fa;
 }
 
 .kpi-label {
@@ -354,7 +357,7 @@ body {
   user-select: text;
 }
 
-/* High-Density Data Table */
+/* High-Density Data Table (Cool Blue Scale) */
 .data-table-wrap {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -377,15 +380,15 @@ body {
 }
 
 .data-th {
-  background: #fef9e7;
-  color: #14532d;
+  background: #eff6ff;
+  color: #1e3a8a;
   font-family: var(--font-arial);
   font-weight: 700;
   text-align: center;
   vertical-align: middle;
   padding: 10px 12px;
-  border-bottom: 2px solid #e5b72f;
-  border-right: 1px solid #f0e6c2;
+  border-bottom: 2px solid #93c5fd;
+  border-right: 1px solid #dbeafe;
   white-space: nowrap;
   position: sticky;
   top: 0;
@@ -394,15 +397,15 @@ body {
 }
 
 .data-th-primary {
-  background: #0a5c18;
-  color: #f8cb46;
+  background: #1e3a8a;
+  color: #ffffff;
   font-family: var(--font-arial);
   font-weight: 700;
   text-align: center;
   vertical-align: middle;
   padding: 9px 12px;
-  border-bottom: 1px solid #094a13;
-  border-right: 1px solid #157326;
+  border-bottom: 1px solid #1e40af;
+  border-right: 1px solid #2563eb;
   white-space: nowrap;
   position: sticky;
   top: 0;
@@ -411,7 +414,7 @@ body {
 }
 
 .data-th-secondary {
-  background: #0f766e;
+  background: #0284c7;
   color: #ffffff;
   font-family: var(--font-arial);
   font-weight: 600;
@@ -419,8 +422,8 @@ body {
   text-align: center;
   vertical-align: middle;
   padding: 8px 10px;
-  border-bottom: 1px solid #0d5d56;
-  border-right: 1px solid #148a80;
+  border-bottom: 1px solid #0369a1;
+  border-right: 1px solid #0ea5e9;
   white-space: nowrap;
   position: sticky;
   top: 37px;
@@ -435,8 +438,8 @@ body {
 }
 
 .data-td-index {
-  background: #fafaf7;
-  color: #14532d;
+  background: #f8fafc;
+  color: #1e3a8a;
   font-family: var(--font-arial);
   border-right: 1px solid var(--border-strong);
   padding: 8px 12px;
@@ -451,39 +454,39 @@ body {
   vertical-align: middle;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  border-right: 1px solid #f4f4f5;
+  border-right: 1px solid #f1f5f9;
   white-space: nowrap;
   color: var(--ink);
   user-select: text;
 }
 
 .data-table tbody tr:hover td {
-  background-color: #fefce8;
+  background-color: #f0f9ff;
 }
 
 .data-row-total td {
-  background: #fef3c7 !important;
-  color: #14532d !important;
+  background: #dbeafe !important;
+  color: #1e3a8a !important;
   font-weight: 700 !important;
 }
 
 .data-row-region td {
-  background: #ecfdf3 !important;
-  color: #14532d !important;
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
   font-weight: 700 !important;
 }
 
 .data-row-city td {
-  background: #fef9e7 !important;
-  color: #713f12 !important;
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
   font-weight: 650 !important;
 }
 
 /* Notices */
 .notice-info {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--ink);
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0c4a6e;
   border-radius: 10px;
   padding: 13px 16px;
   font-family: var(--font-arial);

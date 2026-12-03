@@ -69,7 +69,7 @@ export const DataTable: React.FC<DataTableProps> = ({
             className="btn-secondary"
             style={{ minHeight: '30px', padding: '4px 10px', fontSize: '12px' }}
           >
-            {copied ? <Check size={13} className="text-[#0C831F]" /> : <Copy size={13} />}
+            {copied ? <Check size={13} className="text-[#0284C7]" /> : <Copy size={13} />}
             <span>{copied ? 'Copied Table' : 'Copy Table'}</span>
           </button>
         </div>
@@ -145,7 +145,7 @@ export const DataTable: React.FC<DataTableProps> = ({
           className="btn-secondary"
           style={{ minHeight: '30px', padding: '4px 10px', fontSize: '12px' }}
         >
-          {copied ? <Check size={13} className="text-[#0C831F]" /> : <Copy size={13} />}
+          {copied ? <Check size={13} className="text-[#0284C7]" /> : <Copy size={13} />}
           <span>{copied ? 'Copied Table' : 'Copy Table'}</span>
         </button>
       </div>

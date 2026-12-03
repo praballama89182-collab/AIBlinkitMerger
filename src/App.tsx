@@ -262,7 +262,7 @@ export function App() {
   };
 
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#FAFAF7] text-zinc-700">
+    <div id="top" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-700">
       <Header
         activeSection={activeNav}
         hasData={hasAnalyzedData}
@@ -280,20 +280,20 @@ export function App() {
 
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 py-7 space-y-6">
         {/* Hero Header */}
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
+        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200">
           <div className="max-w-2xl">
             <h1
-              className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 m-0"
+              className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#1E3A8A] m-0"
               style={{ textWrap: 'balance' }}
             >
               Blinkit Merger 2026
             </h1>
-            <p className="text-sm text-zinc-600 mt-1.5 mb-0 leading-relaxed">
+            <p className="text-sm text-slate-600 mt-1.5 mb-0 leading-relaxed">
               Merge monthly Ad Campaign &amp; Sales Reports into copy-ready Arial dashboards, MoM
               pivots, trend charts, SKU insights, and bordered Excel workbooks.
             </p>
           </div>
-          <div className="text-xs text-zinc-500 flex flex-wrap items-center gap-2 shrink-0">
+          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 shrink-0">
             <span>5 Ad + 5 Sales slots</span>
             <span aria-hidden="true">·</span>
             <span>CSV, XLSX, XLS, XLSB, XLSM</span>
@@ -307,7 +307,7 @@ export function App() {
           <CompactUploadGroup
             title="Ad Campaign Reports"
             subtitle="Drop or select up to 5 monthly Blinkit Ads files"
-            accentColor="yellow"
+            accentColor="cobalt"
             slotPrefix="Ad"
             slots={adSlots}
             accept={FILE_ACCEPT}
@@ -329,7 +329,7 @@ export function App() {
           <CompactUploadGroup
             title="Overall Sales Reports"
             subtitle="Unlock TACOS, TROAS, Daily Tracker, SKU & Region insights"
-            accentColor="green"
+            accentColor="sky"
             slotPrefix="Sales"
             slots={salesSlots}
             accept={FILE_ACCEPT}
@@ -374,10 +374,10 @@ export function App() {
             <section ref={overviewSectionRef} className="space-y-4 scroll-mt-20">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
+                  <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
                     Overall Campaign Performance
                   </h2>
-                  <div className="text-xs text-zinc-500 mt-1 tabular-nums selectable-text">
+                  <div className="text-xs text-slate-500 mt-1 tabular-nums selectable-text">
                     {filteredDf.length.toLocaleString('en-US')} Ad rows
                     {hasSalesData && (
                       <>
@@ -414,7 +414,7 @@ export function App() {
                     onClick={handleCopySummary}
                   >
                     {copiedSummary ? (
-                      <Check size={14} className="text-[#0C831F]" />
+                      <Check size={14} className="text-[#1D4ED8]" />
                     ) : (
                       <Copy size={14} />
                     )}
@@ -441,7 +441,7 @@ export function App() {
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Ad ROAS</div>
-                    <div className="kpi-value text-[#0C831F]">{kpis.overallAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0891B2]">{kpis.overallAdRoas.toFixed(2)}x</div>
                     <div className="kpi-hint">Ad sales / Spends</div>
                   </div>
                   <div className="kpi-card">
@@ -480,7 +480,7 @@ export function App() {
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Ad ROAS</div>
-                    <div className="kpi-value text-[#0C831F]">{kpis.overallAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0891B2]">{kpis.overallAdRoas.toFixed(2)}x</div>
                     <div className="kpi-hint">Ad sales / Spends</div>
                   </div>
                 </div>
@@ -507,10 +507,10 @@ export function App() {
               className="surface-panel p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
             >
               <div>
-                <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
+                <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
                   Consolidated Master Workbook &amp; Dumps
                 </h2>
-                <p className="text-xs text-zinc-500 mt-1.5 mb-0 leading-relaxed selectable-text">
+                <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
                   Included sheets: {masterSheets.map((s) => s.sheetName).join(' · ')}
                 </p>
               </div>
@@ -536,13 +536,13 @@ export function App() {
           </div>
         ) : (
           <section className="surface-panel p-7 text-center flex flex-col items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#F8CB46] border border-[#E5B72F] flex items-center justify-center text-[#18181B]">
+            <div className="w-11 h-11 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#1D4ED8]">
               <FileSpreadsheet size={22} />
             </div>
-            <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
+            <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
               Ready to Merge Your Blinkit Reports
             </h2>
-            <p className="text-sm text-zinc-600 max-w-xl m-0">
+            <p className="text-sm text-slate-600 max-w-xl m-0">
               Drop files into the compact boxes above to generate KPIs, trend charts, Month-on-Month
               pivots, SKU &amp; category analytics, and bordered Excel exports.
             </p>
@@ -568,8 +568,8 @@ export function App() {
         )}
       </main>
 
-      <footer className="border-t border-zinc-200 bg-white mt-auto">
-        <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500">
+      <footer className="border-t border-slate-200 bg-white mt-auto">
+        <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <span>Blinkit Merger 2026</span>
           <span>All spreadsheet merging and Excel exports run locally in your browser</span>
         </div>

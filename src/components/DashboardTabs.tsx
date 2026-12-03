@@ -254,10 +254,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     <div className="surface-panel p-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
-          <h2 className="font-display text-lg font-bold text-[#14532D] m-0">
+          <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
             Analytics &amp; Performance Breakdown
           </h2>
-          <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
             All metrics, charts, and tables render in Arial and support direct copy-paste or bordered Excel export.
           </p>
         </div>
@@ -276,7 +276,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               className={`tab-btn ${isActive ? 'active' : ''}`}
               onClick={() => onMainTabChange(idx)}
             >
-              <Icon size={14} className={isActive ? 'text-[#14532D]' : 'text-zinc-500'} />
+              <Icon size={14} className={isActive ? 'text-white' : 'text-slate-500'} />
               <span>{tab.label}</span>
             </button>
           );
@@ -338,7 +338,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
               {activeRawFile && activeRawSheet && rawFilesDict[activeRawFile]?.[activeRawSheet] && (
                 <>
-                  <div className="text-xs text-zinc-500 mb-2 tabular-nums">
+                  <div className="text-xs text-slate-500 mb-2 tabular-nums">
                     Showing first {Math.min(100, rawFilesDict[activeRawFile][activeRawSheet].rows.length)} of{' '}
                     {rawFilesDict[activeRawFile][activeRawSheet].rows.length.toLocaleString('en-US')} rows ·{' '}
                     {rawFilesDict[activeRawFile][activeRawSheet].columns.length} columns
@@ -429,7 +429,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Filtered Ad ROAS</div>
-                    <div className="kpi-value text-[#0C831F]">{fAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0891B2]">{fAdRoas.toFixed(2)}x</div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Filtered Impressions</div>
@@ -437,7 +437,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                 </div>
 
-                <div className="text-xs text-zinc-500 mb-2 tabular-nums">
+                <div className="text-xs text-slate-500 mb-2 tabular-nums">
                   Previewing first {Math.min(200, adsFilteredRaw.length)} of{' '}
                   {adsFilteredRaw.length.toLocaleString('en-US')} matching rows
                 </div>
@@ -533,7 +533,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                 </div>
 
-                <div className="text-xs text-zinc-500 mb-2 tabular-nums">
+                <div className="text-xs text-slate-500 mb-2 tabular-nums">
                   Previewing first {Math.min(200, salesFilteredRaw.length)} of{' '}
                   {salesFilteredRaw.length.toLocaleString('en-US')} matching rows
                 </div>
@@ -576,13 +576,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             showOverallSales={hasSalesData}
           />
 
-          <div className="surface-panel p-4 bg-[#FAFAF7]">
+          <div className="surface-panel p-4 bg-[#F8FAFC]">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-3">
               <div>
-                <h3 className="text-sm font-bold text-zinc-900 m-0">
+                <h3 className="text-sm font-bold text-[#1E3A8A] m-0">
                   Daily Pacing Trend (Spends, Ad Sales &amp; Ad ROAS)
                 </h3>
-                <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+                <p className="text-xs text-slate-500 mt-0.5 mb-0">
                   Track day-by-day volatility and spot high-efficiency scaling days.
                 </p>
               </div>
@@ -712,7 +712,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 1 && (
             <div className="tab-panel-animate">
-              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+              <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Campaign Comparison Table
               </h3>
               {momTables.campMom ? (
@@ -738,7 +738,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 2 && (
             <div className="tab-panel-animate">
-              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+              <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Ad Type Comparison Table
               </h3>
               {momTables.adTypeMom ? (
@@ -764,7 +764,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 3 && (
             <div className="tab-panel-animate">
-              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+              <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Recommendation Asset Comparison Table
               </h3>
               {momTables.assetMom ? (
@@ -810,11 +810,11 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
             return (
               <div className="tab-panel-animate">
-                <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+                <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                   Keyword Performance &amp; Comparison
                 </h3>
 
-                <div className="bg-[#FAFAF7] border border-zinc-200 rounded-xl p-4 mb-4">
+                <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4 mb-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="form-label">Filter by Month(s)</label>
@@ -834,8 +834,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                               }}
                               className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer transition-colors ${
                                 checked
-                                  ? 'bg-[#0C831F] text-white border-[#0C831F]'
-                                  : 'bg-white text-zinc-600 border-zinc-200 hover:border-[#0C831F]/60'
+                                  ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:border-[#1D4ED8]/60'
                               }`}
                             >
                               {m}
@@ -857,7 +857,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                             max={kwDateBounds.max}
                             onChange={(e) => setKwStartDate(e.target.value)}
                           />
-                          <span className="text-xs text-zinc-500 shrink-0">to</span>
+                          <span className="text-xs text-slate-500 shrink-0">to</span>
                           <input
                             type="date"
                             className="form-input"
@@ -868,7 +868,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                           />
                         </div>
                       ) : (
-                        <div className="text-xs text-zinc-500">No valid dates available.</div>
+                        <div className="text-xs text-slate-500">No valid dates available.</div>
                       )}
                     </div>
                   </div>
@@ -898,7 +898,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 5 && (
             <div className="tab-panel-animate">
-              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+              <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Weekly Comparison Table
               </h3>
               {momTables.weeklyMom.rows.length > 0 ? (
@@ -923,11 +923,11 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           )}
 
           {compSubTab === 6 && (
-            <div className="tab-panel-animate bg-[#FAFAF7] border border-zinc-200 rounded-xl p-5">
-              <h3 className="font-display text-base font-bold text-zinc-900 mt-0 mb-1">
+            <div className="tab-panel-animate bg-[#F8FAFC] border border-slate-200 rounded-xl p-5">
+              <h3 className="font-display text-base font-bold text-[#1E3A8A] mt-0 mb-1">
                 Download All MoM Tables in One Workbook
               </h3>
-              <p className="text-sm text-zinc-600 mb-4">
+              <p className="text-sm text-slate-600 mb-4">
                 Exports a bordered, Arial-formatted Excel workbook containing separate sheets for Monthly
                 Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, and Weekly MoM.
               </p>
@@ -957,7 +957,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       {/* TAB 3: DAILY TRACKER */}
       {mainTab === 3 && (
         <div key="main-3" className="tab-panel-animate">
-          <h3 className="font-display text-base font-bold text-zinc-900 mb-3">Daily Tracker</h3>
+          <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">Daily Tracker</h3>
           {hasSalesData ? (
             <>
               <div className="max-w-xs mb-4">
@@ -1025,7 +1025,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       {/* TAB 4: CITY & REGION LEVEL */}
       {mainTab === 4 && (
         <div key="main-4" className="tab-panel-animate">
-          <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
+          <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
             Region Level Overview &amp; Product / MRP Breakdown
           </h3>
           {hasSalesData && regionCityData ? (
@@ -1097,7 +1097,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
               </div>
 
-              <h4 className="text-sm font-bold text-zinc-900 mb-2">Region-Wise Sales &amp; Orders</h4>
+              <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">Region-Wise Sales &amp; Orders</h4>
               <DataTable table={regionCityData.regionSummaryTable} />
               <div className="mb-6">
                 <button
@@ -1119,7 +1119,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </button>
               </div>
 
-              <h4 className="text-sm font-bold text-zinc-900 mb-2">
+              <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
                 Region → Product → MRP Breakdown
               </h4>
               <DataTable table={regionCityData.stackedTable} highlightRegionRows />
@@ -1145,8 +1145,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
               )}
 
-              <hr className="border-zinc-200 my-6" />
-              <h4 className="font-display text-base font-bold text-zinc-900 mb-3">
+              <hr className="border-slate-200 my-6" />
+              <h4 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Product Variation &amp; Top Cities Contribution
               </h4>
 
@@ -1157,7 +1157,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                       selState !== 'All Regions' ? ` — ${selState}` : ' — All Regions'
                     } (₹)`}
                     data={regionCityData.mainVarPie}
-                    palette={['#0C831F', '#2563EB', '#F8CB46', '#0D9488', '#EA580C', '#6366F1']}
+                    palette={['#1D4ED8', '#0891B2', '#60A5FA', '#4F46E5', '#0284C7', '#7DD3FC']}
                     showOutsideLabels
                     isVariation
                   />
@@ -1166,7 +1166,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <PieChartCard
                     title="Top 5 Cities Contribution (₹)"
                     data={regionCityData.cityPie}
-                    palette={['#0C831F', '#0D9488', '#2563EB', '#EAB308', '#EA580C']}
+                    palette={['#1E40AF', '#0284C7', '#0891B2', '#3B82F6', '#7DD3FC']}
                     showOutsideLabels={false}
                     isVariation={false}
                   />
@@ -1175,15 +1175,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
               {regionCityData.top3RegionsPies.length > 0 && (
                 <div>
-                  <div className="text-sm font-bold text-zinc-900 mb-3">
+                  <div className="text-sm font-bold text-[#1E3A8A] mb-3">
                     Product Variation Contribution — Top 3 Regions
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     {regionCityData.top3RegionsPies.map((rp, idx) => {
                       const regionPalettes = [
-                        ['#0C831F', '#2563EB', '#F8CB46', '#0D9488', '#EA580C'],
-                        ['#2563EB', '#0C831F', '#EAB308', '#14B8A6', '#F97316'],
-                        ['#0D9488', '#0C831F', '#2563EB', '#F8CB46', '#EA580C'],
+                        ['#1D4ED8', '#0891B2', '#60A5FA', '#4F46E5', '#38BDF8'],
+                        ['#0284C7', '#1E3A8A', '#06B6D4', '#6366F1', '#93C5FD'],
+                        ['#2563EB', '#0D9488', '#38BDF8', '#4338CA', '#BAE6FD'],
                       ];
                       if (rp.data.length === 0) {
                         return (
@@ -1255,7 +1255,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             return (
               <div className="tab-panel-animate space-y-5">
                 <div>
-                  <h4 className="text-sm font-bold text-zinc-900 mb-2">1. Manual Ads Performance</h4>
+                  <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">1. Manual Ads Performance</h4>
                   {manualDf.length > 0 ? (
                     <DataTable table={manualTbl} />
                   ) : (
@@ -1264,13 +1264,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                  <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
                     2. Recommendation Ads Overall Performance
                   </h4>
                   {recDf.length > 0 ? (
                     <>
                       <DataTable table={recOverallTbl} />
-                      <h5 className="text-xs font-bold text-zinc-700 mt-4 mb-2">
+                      <h5 className="text-xs font-bold text-slate-700 mt-4 mb-2">
                         Recommendation Ads — Asset-Wise Breakdown
                       </h5>
                       <DataTable table={assetWiseTbl} />
@@ -1284,7 +1284,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                 {otherDf.length > 0 && (
                   <div>
-                    <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                    <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
                       3. Other Ad Types Performance
                     </h4>
                     <DataTable table={otherTbl} />
@@ -1341,7 +1341,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
             return (
               <div className="tab-panel-animate">
-                <h4 className="text-sm font-bold text-zinc-900 mb-2">Campaign-Wise Overview</h4>
+                <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">Campaign-Wise Overview</h4>
                 <DataTable table={campOverviewTbl} />
 
                 {campChoices.length > 0 && (
@@ -1363,13 +1363,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                     {activeCamp && (
                       <div className="pt-2">
-                        <div className="text-sm font-bold text-zinc-900 mb-3">
+                        <div className="text-sm font-bold text-[#1E3A8A] mb-3">
                           Expanded View for Campaign: {activeCamp}
                         </div>
 
                         {kwCol ? (
                           <div className="mb-4">
-                            <div className="text-xs font-semibold text-zinc-700 mb-2">
+                            <div className="text-xs font-semibold text-slate-700 mb-2">
                               Keyword / Search Term Breakdown
                             </div>
                             {kwExpTbl.rows.length > 0 ? (
@@ -1386,7 +1386,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                         {cRecSub.length > 0 && (
                           <div className="mb-4">
-                            <div className="text-xs font-semibold text-zinc-700 mb-2">
+                            <div className="text-xs font-semibold text-slate-700 mb-2">
                               Recommendation Asset-Level Breakdown
                             </div>
                             <DataTable table={cAssetTbl} />
@@ -1451,10 +1451,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             <div className="tab-panel-animate">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="font-display text-base font-bold text-zinc-900 m-0">
+                  <h3 className="font-display text-base font-bold text-[#1E3A8A] m-0">
                     SKU / Product Sales Leaderboard ({selectedMonth})
                   </h3>
-                  <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+                  <p className="text-xs text-slate-500 mt-0.5 mb-0">
                     Ranked by gross sales contribution across uploaded sales sheets.
                   </p>
                 </div>
@@ -1505,7 +1505,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           {insightsSubTab === 1 && (
             <div className="tab-panel-animate space-y-6">
               <div>
-                <h3 className="font-display text-base font-bold text-zinc-900 mb-2">
+                <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-2">
                   Sales Category Contribution ({selectedMonth})
                 </h3>
                 {categoryTables.salesCategoryTable.rows.length > 0 ? (
@@ -1537,7 +1537,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </div>
 
               <div>
-                <h3 className="font-display text-base font-bold text-zinc-900 mb-2">
+                <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-2">
                   Ad Category &amp; Sub-Category Performance ({selectedMonth})
                 </h3>
                 {categoryTables.adCategoryTable.rows.length > 0 ? (
@@ -1573,10 +1573,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           {insightsSubTab === 2 && (
             <div className="tab-panel-animate space-y-4">
               <div>
-                <h3 className="font-display text-base font-bold text-zinc-900 mb-1">
+                <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-1">
                   Day-of-Week Pacing (Monday – Sunday · {selectedMonth})
                 </h3>
-                <p className="text-xs text-zinc-500 mt-0 mb-3">
+                <p className="text-xs text-slate-500 mt-0 mb-3">
                   Identify weekday vs. weekend spend efficiency, ROAS peaks, and TACOS shifts.
                 </p>
               </div>
@@ -1608,7 +1608,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="kpi-card">
                   <div className="kpi-label">Zero-Sales Ad Spend Waste ({selectedMonth})</div>
-                  <div className="kpi-value text-[#B45309]">
+                  <div className="kpi-value text-[#4F46E5]">
                     ₹{Math.round(efficiencyDiagnostics.totalWastedSpend).toLocaleString('en-US')}
                   </div>
                   <div className="kpi-hint">Keywords/campaigns with Spends &gt; 0 and ₹0 Ad Sales</div>
@@ -1621,7 +1621,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </div>
 
               <div>
-                <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
                   Zero-Sales Spend Drain (Ranked by Highest Spend)
                 </h4>
                 {efficiencyDiagnostics.wasteTable.rows.length > 0 ? (
@@ -1632,7 +1632,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </div>
 
               <div>
-                <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
                   Top High-ROAS Performers (Top 50)
                 </h4>
                 {efficiencyDiagnostics.winnersTable.rows.length > 0 ? (

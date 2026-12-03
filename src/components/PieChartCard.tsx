@@ -77,7 +77,7 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
       className="bg-white border border-slate-200 rounded-xl p-4 relative flex flex-col selectable-text"
       style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
     >
-      <div className="text-sm font-semibold text-slate-900 mb-3 text-left">{title}</div>
+      <div className="text-sm font-bold text-[#1E3A8A] mb-3 text-left">{title}</div>
 
       <div
         className={`flex gap-3 items-center ${
@@ -126,8 +126,10 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
                       x={labelPos.x}
                       y={labelPos.y}
                       fill={
-                        s.color.toUpperCase() === '#F8CB46' || s.color.toUpperCase() === '#EAB308'
-                          ? '#14532D'
+                        ['#7DD3FC', '#93C5FD', '#BAE6FD', '#38BDF8', '#60A5FA'].includes(
+                          s.color.toUpperCase()
+                        )
+                          ? '#0F172A'
                           : '#FFFFFF'
                       }
                       fontSize="10"
@@ -139,7 +141,7 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
                       {s.percent.toFixed(1)}%
                     </text>
                   )}
-                  {showOutsideLabels && s.percent >= 3.5 && (
+                  {showOutsideLabels && s.percent >= 4 && (
                     <g pointerEvents="none">
                       <polyline
                         points={`${outerStart.x},${outerStart.y} ${outerEnd.x},${outerEnd.y} ${
@@ -152,7 +154,7 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
                       <text
                         x={outerEnd.x + (isRight ? 15 : -15)}
                         y={outerEnd.y}
-                        fill="#14532D"
+                        fill="#1E3A8A"
                         fontSize="9.5"
                         fontWeight="600"
                         textAnchor={isRight ? 'start' : 'end'}
@@ -170,9 +172,9 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
           </svg>
 
           {hovered && (
-            <div className="absolute top-2 right-2 bg-[#0A5C18]/95 text-white px-3 py-2 rounded-lg text-xs leading-relaxed pointer-events-none z-10 shadow-md max-w-[240px] tabular-nums border border-[#F8CB46]/50">
+            <div className="absolute top-2 right-2 bg-[#1E3A8A]/95 text-white px-3 py-2 rounded-lg text-xs leading-relaxed pointer-events-none z-10 shadow-md max-w-[240px] tabular-nums border border-[#93C5FD]/50">
               <div>
-                <span className="text-[#F8CB46]">{isVariation ? 'Variant:' : 'City:'}</span>{' '}
+                <span className="text-[#7DD3FC]">{isVariation ? 'Variant:' : 'City:'}</span>{' '}
                 <span className="font-semibold">{hovered.label}</span>
               </div>
               <div>

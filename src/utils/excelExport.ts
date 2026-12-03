@@ -108,17 +108,17 @@ export async function styleAndExportPivot(
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName.slice(0, 31), {
-    properties: { tabColor: { argb: argb('0C831F') } },
+    properties: { tabColor: { argb: argb('1D4ED8') } },
     pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
 
-  const headerPrimaryFill = makeFill('0A5C18');
-  const headerSecondaryFill = makeFill('0F766E');
+  const headerPrimaryFill = makeFill('1E3A8A');
+  const headerSecondaryFill = makeFill('0284C7');
   const headerFontPrimary: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('F8CB46') },
+    color: { argb: argb('FFFFFF') },
   };
   const headerFontSecondary: Partial<ExcelJS.Font> = {
     name: 'Arial',
@@ -126,33 +126,33 @@ export async function styleAndExportPivot(
     bold: true,
     color: { argb: argb('FFFFFF') },
   };
-  const indexFill = makeFill('FAFAF7');
+  const indexFill = makeFill('F8FAFC');
   const indexFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('14532D') },
+    color: { argb: argb('1E3A8A') },
   };
-  const totalFill = makeFill('FEF3C7');
+  const totalFill = makeFill('DBEAFE');
   const totalFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('14532D') },
+    color: { argb: argb('1E3A8A') },
   };
-  const regionFill = makeFill('ECFDF3');
+  const regionFill = makeFill('E0F2FE');
   const regionFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('14532D') },
+    color: { argb: argb('0369A1') },
   };
-  const cityFill = makeFill('FEF9E7');
+  const cityFill = makeFill('EFF6FF');
   const cityFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('713F12') },
+    color: { argb: argb('1D4ED8') },
   };
   const dataFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
@@ -294,13 +294,13 @@ export async function exportCompactMomWorkbook(
   pivotDict: Record<string, AnyTable | null | undefined>
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
-  const headerPrimaryFill = makeFill('0A5C18');
-  const headerSecondaryFill = makeFill('0F766E');
+  const headerPrimaryFill = makeFill('1E3A8A');
+  const headerSecondaryFill = makeFill('0284C7');
   const headerFontPrimary: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('F8CB46') },
+    color: { argb: argb('FFFFFF') },
   };
   const headerFontSecondary: Partial<ExcelJS.Font> = {
     name: 'Arial',
@@ -308,19 +308,19 @@ export async function exportCompactMomWorkbook(
     bold: true,
     color: { argb: argb('FFFFFF') },
   };
-  const indexFill = makeFill('FAFAF7');
+  const indexFill = makeFill('F8FAFC');
   const indexFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('14532D') },
+    color: { argb: argb('1E3A8A') },
   };
-  const totalFill = makeFill('FEF3C7');
+  const totalFill = makeFill('DBEAFE');
   const totalFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('14532D') },
+    color: { argb: argb('1E3A8A') },
   };
   const dataFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
@@ -347,7 +347,7 @@ export async function exportCompactMomWorkbook(
   for (const [sheetName, table] of Object.entries(pivotDict)) {
     if (!table || table.rows.length === 0) continue;
     const ws = wb.addWorksheet(sheetName.slice(0, 31), {
-      properties: { tabColor: { argb: argb('0C831F') } },
+      properties: { tabColor: { argb: argb('1D4ED8') } },
       pageSetup: {
         orientation: 'landscape',
         fitToPage: true,
@@ -493,14 +493,14 @@ function populateStyledRawWorksheet(
   columns: string[],
   rows: DataRow[]
 ) {
-  const headerFill = makeFill('0A5C18');
+  const headerFill = makeFill('1E3A8A');
   const headerFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('F8CB46') },
+    color: { argb: argb('FFFFFF') },
   };
-  const stripeFill = makeFill('FAFAF7');
+  const stripeFill = makeFill('F8FAFC');
   const dataFont: Partial<ExcelJS.Font> = {
     name: 'Arial',
     size: 10,
@@ -550,7 +550,7 @@ export async function convertDataframeToExcelDownload(
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName.slice(0, 31), {
-    properties: { tabColor: { argb: argb('0C831F') } },
+    properties: { tabColor: { argb: argb('1D4ED8') } },
     pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
   populateStyledRawWorksheet(ws, columns, rows);
@@ -564,7 +564,7 @@ export async function exportMultiSheetWorkbook(
   const wb = new ExcelJS.Workbook();
   for (const sheet of sheets) {
     const ws = wb.addWorksheet(sheet.sheetName.slice(0, 31), {
-      properties: { tabColor: { argb: argb('0C831F') } },
+      properties: { tabColor: { argb: argb('1D4ED8') } },
       pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     });
     populateStyledRawWorksheet(ws, sheet.columns, sheet.rows);
