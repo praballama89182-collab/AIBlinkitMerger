@@ -48,10 +48,12 @@ import {
   triggerExcelDownload,
 } from '../utils/excelExport';
 import { formatDateYmd } from '../utils/parsers';
+import { buildKeywordCannibalizationAnalytics } from '../utils/keywordCannibalization';
 import { RankedHorizontalBarChart, TrendComboChart } from './BarTrendChart';
 import { DataTable } from './DataTable';
 import { GrowthMatrixTab } from './GrowthMatrixTab';
 import { InventoryCoverTab } from './InventoryCoverTab';
+import { KeywordCannibalizationPanel } from './KeywordCannibalizationPanel';
 import { PieChartCard } from './PieChartCard';
 
 export interface ActiveSubTabExportInfo {
@@ -194,6 +196,16 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     const weeklyMom = createWeeklyComparisonTableWithSales(finalDf, masterSalesDf);
     return { monthlySummary, campMom, adTypeMom, assetMom, kwMom, weeklyMom };
   }, [finalDf, campCol, masterSalesDf, kwCol]);
+
+  const keywordCannibalization = useMemo(
+    () =>
+      buildKeywordCannibalizationAnalytics({
+        adRows: finalDf,
+        adColumns: finalColumns,
+        selectedMonth,
+      }),
+    [finalDf, finalColumns, selectedMonth]
+  );
 
   // Trends & Charts data
   const monthlyTrendSeries = useMemo(
@@ -512,19 +524,52 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       }
       if (compSubTab === 5) {
         const bytes = await exportRichSectionWorkbook({
+          title: `Keyword Cannibalization & Campaign Overlap (${selectedMonth})`,
+          kpis: [
+            {
+              label: 'Overlapping Keywords (2+ Campaigns)',
+              value: keywordCannibalization.cannibalizedKeywordCount,
+              note: `Out of ${keywordCannibalization.totalKeywordCount} active keywords`,
+            },
+            {
+              label: 'Cannibalized Keyword Spend',
+              value: Math.round(keywordCannibalization.cannibalizedSpend),
+              note: `${keywordCannibalization.cannibalizedSpendPct.toFixed(2)}% of total KW spend`,
+            },
+            {
+              label: 'Cannibalized Ad Sales',
+              value: Math.round(keywordCannibalization.cannibalizedAdSales),
+              note: `Overlap ROAS: ${keywordCannibalization.cannibalizedRoas.toFixed(2)}x`,
+            },
+          ],
+          tables: {
+            Keyword_Summary: keywordCannibalization.summaryTable,
+            Keyword_Campaign_Breakdown: keywordCannibalization.flatBreakdownTable,
+          },
+        });
+        triggerExcelDownload(
+          bytes,
+          `Keyword_Cannibalization_${selectedMonth.replace(/ /g, '_')}.xlsx`
+        );
+        return;
+      }
+      if (compSubTab === 6) {
+        const bytes = await exportRichSectionWorkbook({
           title: 'Weekly MoM Comparison',
           tables: { Weekly_MoM: momTables.weeklyMom },
         });
         triggerExcelDownload(bytes, 'Weekly_MoM_Comparison_Report.xlsx');
         return;
       }
-      if (compSubTab === 6) {
+      if (compSubTab === 7) {
         const bytes = await exportCompactMomWorkbook({
           Monthly_Summary: momTables.monthlySummary,
           Campaign_MoM: momTables.campMom,
           AdType_MoM: momTables.adTypeMom,
           Asset_MoM: momTables.assetMom,
           Keyword_MoM: momTables.kwMom,
+          Keyword_Cannibalization: keywordCannibalization.summaryTable,
+          KW_Campaign_Breakdown: keywordCannibalization.flatBreakdownTable,
           Weekly_MoM: momTables.weeklyMom,
         });
         triggerExcelDownload(bytes, 'All_MoM_Comparison_Tables_Compact.xlsx');
@@ -749,6 +794,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     categoryTables,
     dowAnalysis,
     efficiencyDiagnostics,
+    keywordCannibalization,
   ]);
 
   const latestExportRef = useRef(executeRichActiveExport);
@@ -770,6 +816,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         'Ad Type Comparison',
         'Asset Comparison',
         'Keyword Comparison',
+        'Keyword Cannibalization',
         'Weekly Comparison',
         'All MoM Tables',
       ];
@@ -1230,6 +1277,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               'Ad Type Comparison',
               'Asset Comparison',
               'Keyword Comparison',
+              'Keyword Cannibalization',
               'Weekly Comparison',
               'Download All MoM',
             ].map((t, idx) => (
@@ -1509,6 +1557,17 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 5 && (
             <div className="tab-panel-animate">
+              <KeywordCannibalizationPanel
+                analytics={keywordCannibalization}
+                selectedMonth={selectedMonth}
+                showKpis
+                onExport={executeRichActiveExport}
+              />
+            </div>
+          )}
+
+          {compSubTab === 6 && (
+            <div className="tab-panel-animate">
               <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
                 Weekly Comparison Table
               </h3>
@@ -1530,29 +1589,20 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             </div>
           )}
 
-          {compSubTab === 6 && (
+          {compSubTab === 7 && (
             <div className="tab-panel-animate bg-[#F8FAFC] border border-slate-200 rounded-xl p-5">
               <h3 className="font-display text-base font-bold text-[#1E3A8A] mt-0 mb-1">
                 Download All MoM Tables in One Workbook
               </h3>
               <p className="text-sm text-slate-600 mb-4">
                 Exports a bordered, Arial-formatted Excel workbook containing separate sheets for Monthly
-                Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, and Weekly MoM.
+                Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, Keyword Cannibalization,
+                Keyword Campaign Breakdown, and Weekly MoM.
               </p>
               <button
                 type="button"
                 className="btn-primary"
-                onClick={async () => {
-                  const bytes = await exportCompactMomWorkbook({
-                    Monthly_Summary: momTables.monthlySummary,
-                    Campaign_MoM: momTables.campMom,
-                    AdType_MoM: momTables.adTypeMom,
-                    Asset_MoM: momTables.assetMom,
-                    Keyword_MoM: momTables.kwMom,
-                    Weekly_MoM: momTables.weeklyMom,
-                  });
-                  triggerExcelDownload(bytes, 'All_MoM_Comparison_Tables_Compact.xlsx');
-                }}
+                onClick={executeRichActiveExport}
               >
                 <Download size={14} />
                 <span>Download All MoM Tables — Compact Export (.xlsx)</span>

@@ -51,6 +51,7 @@ const PCT_COLS = new Set([
   'TACOS',
   'T-ACOS',
   'SHARE %',
+  'SPEND SHARE %',
   'ORGANIC SHARE %',
   'AD SHARE %',
   'DEMAND SHARE %',

@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Search, Sparkles, X } from 'lucide-react';
+import { Download, Sparkles } from 'lucide-react';
 import type {
   AdRow,
-  FlatTable,
   ParsedInventoryDataset,
   ParsedSalesDataset,
 } from '../types/analytics';
-import {
-  buildGrowthMatrixAnalytics,
-  type MatrixQuadrantKey,
-} from '../utils/growthMatrixAnalytics';
+import { buildGrowthMatrixAnalytics } from '../utils/growthMatrixAnalytics';
 import {
   captureSvgChartsInContainer,
   exportRichSectionWorkbook,
@@ -17,6 +13,7 @@ import {
 } from '../utils/excelExport';
 import { ChartExpandWrapper } from './ChartExpandWrapper';
 import { DataTable } from './DataTable';
+import { KeywordCannibalizationPanel } from './KeywordCannibalizationPanel';
 
 interface GrowthMatrixTabProps {
   adRows: AdRow[];
@@ -41,8 +38,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
   selectedMonth,
   onRegisterExport,
 }) => {
-  const [quadrantFilter, setQuadrantFilter] = useState<MatrixQuadrantKey>('ALL');
-  const [skuSearch, setSkuSearch] = useState<string>('');
   const [hoveredHaloIdx, setHoveredHaloIdx] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -59,38 +54,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
     [adRows, adColumns, salesData.masterSalesDf, salesData.columns, inventoryData?.rows, selectedMonth]
   );
 
-  const filteredSkuTable = useMemo<FlatTable>(() => {
-    const q = skuSearch.trim().toLowerCase();
-    const matched = analytics.skuMatrixEntries.filter((e) => {
-      if (quadrantFilter !== 'ALL' && e.quadrant !== quadrantFilter) return false;
-      if (q) {
-        const name = String(e.row['PRODUCT NAME'] ?? '').toLowerCase();
-        const mrp = String(e.row.MRP ?? '').toLowerCase();
-        const action = String(e.row['QUADRANT ACTION'] ?? '').toLowerCase();
-        if (!name.includes(q) && !mrp.includes(q) && !action.includes(q)) return false;
-      }
-      return true;
-    });
-
-    const rows = matched.map((e) => e.row);
-    return {
-      kind: 'flat',
-      columns: [
-        'PRODUCT NAME',
-        'MRP',
-        'TOTAL SELLABLE',
-        'DRR',
-        'DOH (DAYS)',
-        'AD SPENDS',
-        'AD SALES',
-        'AD ROAS',
-        'OVERALL SALES (₹)',
-        'QUADRANT ACTION',
-      ],
-      rows,
-    };
-  }, [analytics.skuMatrixEntries, quadrantFilter, skuSearch]);
-
   const handleRichExport = useCallback(async () => {
     const snapshots = await captureSvgChartsInContainer(rootRef.current);
     const haloSnap =
@@ -99,13 +62,13 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
       snapshots.find((s) => s.title.includes('Regional Demand Share')) ?? null;
 
     const bytes = await exportRichSectionWorkbook({
-      title: `Growth Matrix — Ad x Stock & Demand Intelligence (${selectedMonth})`,
-      subtitle: `Quadrant Filter: ${quadrantFilter}${skuSearch ? ` · Search: "${skuSearch}"` : ''}`,
+      title: `Growth Matrix — Halo, Geo Gap & Keyword Cannibalization (${selectedMonth})`,
+      subtitle: 'Cross-dataset Revenue Halo, Regional Demand vs Stock Share, and Keyword Overlap Breakdown',
       kpis: [
         {
-          label: 'Ad Spend at Stockout Risk',
-          value: Math.round(analytics.adSpendAtRisk),
-          note: `${analytics.atRiskSkuCount} SKUs with < 7d DOH or 0 stock while spending`,
+          label: 'Cannibalized Keyword Spend',
+          value: Math.round(analytics.cannibalization.cannibalizedSpend),
+          note: `${analytics.cannibalization.cannibalizedKeywordCount} overlapping keywords (${analytics.cannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)`,
         },
         {
           label: 'Organic Sales (₹)',
@@ -116,11 +79,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
           label: 'Total Halo Multiplier',
           value: analytics.overallHaloMultiplier,
           note: 'Overall Sales / Ad Sales ratio',
-        },
-        {
-          label: 'Scale Winner SKUs',
-          value: analytics.scaleWinnerCount,
-          note: 'Healthy stock (>=15d DOH) & Ad ROAS >= 2.50x',
         },
         {
           label: 'Imbalanced Regions',
@@ -153,7 +111,8 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
           : []),
       ],
       tables: {
-        SKU_Growth_Quadrants: filteredSkuTable,
+        Keyword_Cannibalization: analytics.cannibalization.summaryTable,
+        KW_Campaign_Breakdown: analytics.cannibalization.flatBreakdownTable,
         Regional_Allocation_Gap: analytics.regionalGapTable,
         Organic_vs_Ad_Halo: analytics.haloTable,
       },
@@ -161,9 +120,9 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
 
     triggerExcelDownload(
       bytes,
-      `Growth_Stock_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`
+      `Growth_Matrix_Cannibalization_${selectedMonth.replace(/ /g, '_')}.xlsx`
     );
-  }, [analytics, filteredSkuTable, quadrantFilter, skuSearch, selectedMonth]);
+  }, [analytics, selectedMonth]);
 
   useEffect(() => {
     if (!onRegisterExport) return;
@@ -222,15 +181,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
     ...gapBars.map((r) => Math.max(r.stockSharePct, r.demandSharePct))
   );
 
-  const quadrantButtons: Array<{ key: MatrixQuadrantKey; label: string }> = [
-    { key: 'ALL', label: `All SKUs (${analytics.quadrantCounts.ALL})` },
-    { key: 'STOCKOUT_RISK', label: `🚨 Stockout Ad Risk (${analytics.quadrantCounts.STOCKOUT_RISK})` },
-    { key: 'SCALE_WINNER', label: `🚀 Scale Winners (${analytics.quadrantCounts.SCALE_WINNER})` },
-    { key: 'ORGANIC_OPPORTUNITY', label: `💡 Organic Launch (${analytics.quadrantCounts.ORGANIC_OPPORTUNITY})` },
-    { key: 'OVERSTOCK_PROMO', label: `🏷️ Overstock Promo (${analytics.quadrantCounts.OVERSTOCK_PROMO})` },
-    { key: 'OPTIMIZE', label: `⚖️ Optimize (${analytics.quadrantCounts.OPTIMIZE})` },
-  ];
-
   return (
     <div ref={rootRef} className="tab-panel-animate space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -238,11 +188,11 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles size={16} className="text-[#1D4ED8]" />
             <h3 className="font-display text-base font-bold text-[#1E3A8A] m-0">
-              Growth Matrix — Cross-Dataset Ad, Halo &amp; Stock Intelligence ({selectedMonth})
+              Growth Matrix — Halo, Geo Gap &amp; Keyword Cannibalization ({selectedMonth})
             </h3>
           </div>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Synthesizes Ad Spend, Overall Store Revenue, and Warehouse/Darkstore Cover to surface stockout ad waste, organic halo lift, and regional rebalance opportunities.
+            Analyze Organic vs. Paid Halo Lift, Regional Demand vs. Warehouse Stock Balance, and Keywords competing across multiple Campaigns.
           </p>
         </div>
         <button type="button" className="btn-primary shrink-0" onClick={handleRichExport}>
@@ -254,12 +204,12 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
       {/* Executive KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="kpi-card">
-          <div className="kpi-label">Ad Spend at Stockout Risk</div>
+          <div className="kpi-label">Cannibalized Keyword Spend</div>
           <div className="kpi-value text-[#1E3A8A] tabular-nums">
-            ₹{Math.round(analytics.adSpendAtRisk).toLocaleString('en-US')}
+            ₹{Math.round(analytics.cannibalization.cannibalizedSpend).toLocaleString('en-US')}
           </div>
           <div className="kpi-hint tabular-nums">
-            {analytics.atRiskSkuCount} SKUs with &lt; 7.00d DOH or 0 sellable stock
+            {analytics.cannibalization.cannibalizedKeywordCount} keywords in 2+ campaigns ({analytics.cannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)
           </div>
         </div>
 
@@ -284,12 +234,12 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Imbalanced Regions / Winners</div>
+          <div className="kpi-label">Imbalanced Regions</div>
           <div className="kpi-value text-[#0284C7] tabular-nums">
-            {analytics.imbalancedRegionCount} / {analytics.scaleWinnerCount}
+            {analytics.imbalancedRegionCount}
           </div>
           <div className="kpi-hint tabular-nums">
-            Regions (&ge;8.00% gap) · Scale Winner SKUs
+            States with &ge; 8.00% Demand vs Stock gap
           </div>
         </div>
       </div>
@@ -394,7 +344,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
                         fill={isHov ? '#EFF6FF' : 'transparent'}
                         rx={4}
                       />
-                      {/* Bottom stack: Ad Sales */}
                       <rect
                         x={gx}
                         y={hPadT + hPlotH - adH}
@@ -403,7 +352,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
                         fill="#1D4ED8"
                         rx={2}
                       />
-                      {/* Top stack: Organic Sales */}
                       {orgH > 0 && (
                         <rect
                           x={gx}
@@ -520,7 +468,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
                         {item.region.length > 20 ? `${item.region.slice(0, 18)}…` : item.region}
                       </text>
 
-                      {/* Bar 1: Demand Share % */}
                       <rect
                         x={gLblW}
                         y={yTop + 6}
@@ -538,7 +485,6 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
                         fill="#0891B2"
                       />
 
-                      {/* Bar 2: Stock Share % */}
                       <rect
                         x={gLblW}
                         y={yTop + 18}
@@ -579,72 +525,16 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
         </div>
       )}
 
-      {/* Section 3: Ad x Inventory SKU Growth Quadrant Matrix */}
-      <div className="space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-          <div>
-            <h4 className="font-display text-base font-bold text-[#1E3A8A] m-0">
-              SKU Growth Quadrant Matrix (Ad Spend × Stock Cover × Organic Demand)
-            </h4>
-            <p className="text-xs text-slate-500 mt-0.5 mb-0">
-              Identifies which products to pause due to stockout risk, scale with more budget, or launch into Ads from strong organic traction.
-            </p>
-          </div>
-
-          <div className="relative w-full sm:w-72">
-            <Search
-              size={14}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-            />
-            <input
-              type="text"
-              className="form-input"
-              style={{ paddingLeft: '32px', paddingRight: skuSearch ? '32px' : '12px' }}
-              value={skuSearch}
-              onChange={(e) => setSkuSearch(e.target.value)}
-              placeholder="Filter product, MRP or action..."
-            />
-            {skuSearch && (
-              <button
-                type="button"
-                onClick={() => setSkuSearch('')}
-                aria-label="Clear SKU matrix search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#1E3A8A] bg-transparent border-0 p-0.5 cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
+      {/* Section 3: Keyword Cannibalization & Overlapping Campaigns */}
+      {analytics.hasAdData && (
+        <div className="pt-2 border-t border-slate-200">
+          <KeywordCannibalizationPanel
+            analytics={analytics.cannibalization}
+            selectedMonth={selectedMonth}
+            showKpis={false}
+          />
         </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {quadrantButtons.map((btn) => {
-            const active = quadrantFilter === btn.key;
-            return (
-              <button
-                key={btn.key}
-                type="button"
-                onClick={() => setQuadrantFilter(btn.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                    : 'bg-[#F8FAFC] text-slate-700 border-slate-200 hover:border-[#60A5FA] hover:text-[#1E3A8A]'
-                }`}
-              >
-                {btn.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {filteredSkuTable.rows.length > 0 ? (
-          <DataTable table={filteredSkuTable} />
-        ) : (
-          <div className="notice-info">
-            No SKUs match the selected Quadrant or Search filter.
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 };
