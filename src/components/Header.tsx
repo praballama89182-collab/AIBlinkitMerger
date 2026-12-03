@@ -1,0 +1,125 @@
+import React from 'react';
+import { Download, Upload } from 'lucide-react';
+
+export type NavSection =
+  | 'uploads'
+  | 'overview'
+  | 'mom'
+  | 'regional'
+  | 'drilldown';
+
+interface HeaderProps {
+  activeSection: NavSection;
+  hasData: boolean;
+  isExporting: boolean;
+  onNavigate: (section: NavSection) => void;
+  onPrimaryAction: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({
+  activeSection,
+  hasData,
+  isExporting,
+  onNavigate,
+  onPrimaryAction,
+}) => {
+  const navItems: Array<{ id: NavSection; label: string }> = [
+    { id: 'uploads', label: 'Data Sources' },
+    { id: 'overview', label: 'Overview' },
+    { id: 'mom', label: 'MoM Analytics' },
+    { id: 'regional', label: 'Regional Insights' },
+    { id: 'drilldown', label: 'Campaign Drilldown' },
+  ];
+
+  return (
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+      <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <a
+          href="#top"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('uploads');
+          }}
+          className="flex items-center gap-2.5 text-slate-900 no-underline whitespace-nowrap shrink-0"
+        >
+          <svg
+            width="32"
+            height="32"
+            viewBox="0 0 512 512"
+            className="rounded-lg shrink-0"
+            aria-hidden="true"
+          >
+            <rect width="512" height="512" rx="112" fill="#F8CB46" />
+            <text
+              x="256"
+              y="320"
+              fontFamily="Outfit, Arial, sans-serif"
+              fontWeight="bold"
+              fontSize="210"
+              textAnchor="middle"
+            >
+              <tspan fill="#0F172A">blink</tspan>
+              <tspan fill="#0C831F">it</tspan>
+            </text>
+          </svg>
+          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            Blinkit Merger 2026
+          </span>
+        </a>
+
+        {/* Zone 2: 5 concise single-line navigation links */}
+        <nav
+          aria-label="Primary"
+          className="hidden md:flex items-center gap-6 text-sm font-medium"
+        >
+          {navItems.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className={`relative py-1.5 bg-transparent border-0 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  isActive
+                    ? 'text-slate-900 font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 right-0 -bottom-[1px] h-0.5 bg-[#0C831F] rounded-full"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Single Primary Action */}
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={hasData && isExporting}
+            onClick={onPrimaryAction}
+          >
+            {hasData ? (
+              <>
+                <Download size={15} />
+                <span>{isExporting ? 'Exporting...' : 'Export Master Report'}</span>
+              </>
+            ) : (
+              <>
+                <Upload size={15} />
+                <span>Upload Reports</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+};

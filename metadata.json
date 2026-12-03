@@ -1,0 +1,5 @@
+{
+  "name": "Blinkit Ad Report & Sales Merger & Analytics",
+  "description": "Upload up to 5 monthly Ad Campaign spreadsheets/CSV files and up to 5 Sales Reports to analyze TACOS, TROAS, Overall Sales, Spends, and multi-metric trends.",
+  "requestFramePermissions": []
+}
