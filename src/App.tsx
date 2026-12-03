@@ -242,22 +242,22 @@ export function App() {
     if (section === 'overview') {
       overviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (section === 'trends') {
-      setMainTab(2);
+      setMainTab(1);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (section === 'mom') {
-      setMainTab(3);
+      setMainTab(2);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (section === 'insights') {
-      setMainTab(7);
+      setMainTab(6);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
   const handleMainTabChange = (idx: number) => {
     setMainTab(idx);
-    if (idx === 2) setActiveNav('trends');
-    else if (idx === 3) setActiveNav('mom');
-    else if (idx === 7) setActiveNav('insights');
+    if (idx === 1) setActiveNav('trends');
+    else if (idx === 2) setActiveNav('mom');
+    else if (idx === 6) setActiveNav('insights');
     else setActiveNav('overview');
   };
 

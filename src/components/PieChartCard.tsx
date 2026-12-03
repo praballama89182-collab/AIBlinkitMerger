@@ -125,9 +125,13 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
                     <text
                       x={labelPos.x}
                       y={labelPos.y}
-                      fill="#FFFFFF"
+                      fill={
+                        s.color.toUpperCase() === '#F8CB46' || s.color.toUpperCase() === '#EAB308'
+                          ? '#14532D'
+                          : '#FFFFFF'
+                      }
                       fontSize="10"
-                      fontWeight="600"
+                      fontWeight="700"
                       textAnchor="middle"
                       dominantBaseline="middle"
                       pointerEvents="none"
@@ -148,7 +152,7 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
                       <text
                         x={outerEnd.x + (isRight ? 15 : -15)}
                         y={outerEnd.y}
-                        fill="#0F172A"
+                        fill="#14532D"
                         fontSize="9.5"
                         fontWeight="600"
                         textAnchor={isRight ? 'start' : 'end'}
@@ -166,9 +170,9 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
           </svg>
 
           {hovered && (
-            <div className="absolute top-2 right-2 bg-slate-900/95 text-white px-3 py-2 rounded-lg text-xs leading-relaxed pointer-events-none z-10 shadow-md max-w-[240px] tabular-nums">
+            <div className="absolute top-2 right-2 bg-[#0A5C18]/95 text-white px-3 py-2 rounded-lg text-xs leading-relaxed pointer-events-none z-10 shadow-md max-w-[240px] tabular-nums border border-[#F8CB46]/50">
               <div>
-                <span className="text-slate-300">{isVariation ? 'Variant:' : 'City:'}</span>{' '}
+                <span className="text-[#F8CB46]">{isVariation ? 'Variant:' : 'City:'}</span>{' '}
                 <span className="font-semibold">{hovered.label}</span>
               </div>
               <div>

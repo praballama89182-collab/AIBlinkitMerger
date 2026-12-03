@@ -7,6 +7,12 @@ function formatCompactInr(val: number): string {
   return `₹${Math.round(val)}`;
 }
 
+// Color-wheel harmonious palette paired with Blinkit Yellow & Green (no black)
+const COLOR_SPENDS = '#2563EB'; // Royal Blue (cool contrast to yellow/green)
+const COLOR_AD_SALES = '#0C831F'; // Blinkit Green
+const COLOR_OV_SALES = '#EAB308'; // Blinkit Gold-Yellow
+const COLOR_ROAS_LINE = '#EA580C'; // Warm Coral-Orange
+
 interface TrendComboChartProps {
   title: string;
   subtitle?: string;
@@ -65,26 +71,38 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
         <div>
-          <div className="text-sm font-bold text-zinc-900">{title}</div>
+          <div className="text-sm font-bold text-[#14532D]">{title}</div>
           {subtitle && <div className="text-xs text-zinc-500 mt-0.5">{subtitle}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-700">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#18181B] inline-block" />
+            <span
+              className="w-2.5 h-2.5 rounded-sm inline-block"
+              style={{ backgroundColor: COLOR_SPENDS }}
+            />
             Spends
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#0C831F] inline-block" />
+            <span
+              className="w-2.5 h-2.5 rounded-sm inline-block"
+              style={{ backgroundColor: COLOR_AD_SALES }}
+            />
             Ad Sales
           </span>
           {hasOv && (
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-sm bg-[#F8CB46] border border-[#E5B72F] inline-block" />
+              <span
+                className="w-2.5 h-2.5 rounded-sm border border-[#CA8A04] inline-block"
+                style={{ backgroundColor: COLOR_OV_SALES }}
+              />
               Overall Sales
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-[#D97706] inline-block" />
+            <span
+              className="w-3 h-0.5 inline-block"
+              style={{ backgroundColor: COLOR_ROAS_LINE }}
+            />
             Ad ROAS (x)
           </span>
         </div>
@@ -112,7 +130,7 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
                   y={y}
                   textAnchor="end"
                   dominantBaseline="middle"
-                  fill="#64748B"
+                  fill="#475569"
                   fontSize="10"
                 >
                   {formatCompactInr(maxMoney * t)}
@@ -122,7 +140,7 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
                   y={y}
                   textAnchor="start"
                   dominantBaseline="middle"
-                  fill="#B45309"
+                  fill="#C2410C"
                   fontSize="10"
                 >
                   {(maxRoas * t).toFixed(1)}x
@@ -157,16 +175,18 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
                   y={padTop + plotH - spendsH}
                   width={barW}
                   height={Math.max(1, spendsH)}
-                  rx={2}
-                  fill="#18181B"
+                  rx={2.5}
+                  fill={COLOR_SPENDS}
+                  opacity={hoveredIdx !== null && !isHov ? 0.8 : 1}
                 />
                 <rect
                   x={groupStart + barW + 2}
                   y={padTop + plotH - adSalesH}
                   width={barW}
                   height={Math.max(1, adSalesH)}
-                  rx={2}
-                  fill="#0C831F"
+                  rx={2.5}
+                  fill={COLOR_AD_SALES}
+                  opacity={hoveredIdx !== null && !isHov ? 0.8 : 1}
                 />
                 {hasOv && (
                   <rect
@@ -174,15 +194,16 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
                     y={padTop + plotH - ovSalesH}
                     width={barW}
                     height={Math.max(1, ovSalesH)}
-                    rx={2}
-                    fill="#F8CB46"
+                    rx={2.5}
+                    fill={COLOR_OV_SALES}
+                    opacity={hoveredIdx !== null && !isHov ? 0.8 : 1}
                   />
                 )}
                 <text
                   x={padLeft + i * groupW + groupW / 2}
                   y={padTop + plotH + 16}
                   textAnchor="middle"
-                  fill={isHov ? '#0F172A' : '#475569'}
+                  fill={isHov ? '#0C831F' : '#475569'}
                   fontWeight={isHov ? '700' : '500'}
                   fontSize={data.length > 16 ? '9' : '10.5'}
                 >
@@ -195,8 +216,8 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
           {data.length > 1 && (
             <polyline
               fill="none"
-              stroke="#D97706"
-              strokeWidth={2}
+              stroke={COLOR_ROAS_LINE}
+              strokeWidth={2.2}
               points={roasPoints}
               pointerEvents="none"
             />
@@ -209,10 +230,10 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
                 key={`pt-${i}`}
                 cx={cx}
                 cy={cy}
-                r={hoveredIdx === i ? 4.5 : 3}
-                fill="#D97706"
+                r={hoveredIdx === i ? 4.8 : 3.2}
+                fill={COLOR_ROAS_LINE}
                 stroke="#FFFFFF"
-                strokeWidth={1.2}
+                strokeWidth={1.3}
                 pointerEvents="none"
               />
             );
@@ -221,7 +242,7 @@ export const TrendComboChart: React.FC<TrendComboChartProps> = ({
 
         {hovered && (
           <div
-            className="mt-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums selectable-text"
+            className="mt-2 px-3 py-2 rounded-lg bg-[#FEF9E7] border border-[#E5B72F]/60 text-xs text-[#14532D] flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums selectable-text"
             style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
           >
             <strong>{hovered.label}</strong>
@@ -264,16 +285,22 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
         <div>
-          <div className="text-sm font-bold text-zinc-900">{title}</div>
+          <div className="text-sm font-bold text-[#14532D]">{title}</div>
           {subtitle && <div className="text-xs text-zinc-500 mt-0.5">{subtitle}</div>}
         </div>
         <div className="flex items-center gap-3 text-xs text-zinc-700">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#18181B] inline-block" />
+            <span
+              className="w-2.5 h-2.5 rounded-sm inline-block"
+              style={{ backgroundColor: COLOR_SPENDS }}
+            />
             Spends
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#0C831F] inline-block" />
+            <span
+              className="w-2.5 h-2.5 rounded-sm inline-block"
+              style={{ backgroundColor: COLOR_AD_SALES }}
+            />
             Ad Sales
           </span>
         </div>
@@ -286,7 +313,7 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
           return (
             <div key={`${item.label}-${idx}`} className="text-xs">
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-semibold text-zinc-900 truncate" title={item.label}>
+                <span className="font-semibold text-zinc-800 truncate" title={item.label}>
                   {idx + 1}. {item.label}
                 </span>
                 <span className="text-zinc-600 tabular-nums shrink-0">
@@ -295,16 +322,16 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
                 </span>
               </div>
               <div className="space-y-1">
-                <div className="h-2 w-full bg-zinc-100 rounded overflow-hidden">
+                <div className="h-2 w-full bg-[#EFF6FF] rounded overflow-hidden">
                   <div
-                    className="h-full bg-[#18181B] rounded"
-                    style={{ width: `${Math.max(1, spendPct)}%` }}
+                    className="h-full rounded transition-all duration-300"
+                    style={{ width: `${Math.max(1, spendPct)}%`, backgroundColor: COLOR_SPENDS }}
                   />
                 </div>
-                <div className="h-2 w-full bg-zinc-100 rounded overflow-hidden">
+                <div className="h-2 w-full bg-[#ECFDF3] rounded overflow-hidden">
                   <div
-                    className="h-full bg-[#0C831F] rounded"
-                    style={{ width: `${Math.max(1, salesPct)}%` }}
+                    className="h-full rounded transition-all duration-300"
+                    style={{ width: `${Math.max(1, salesPct)}%`, backgroundColor: COLOR_AD_SALES }}
                   />
                 </div>
               </div>

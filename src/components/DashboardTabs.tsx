@@ -4,7 +4,6 @@ import {
   Calendar,
   Download,
   FileText,
-  Layers,
   MapPin,
   ShoppingBag,
   Target,
@@ -242,21 +241,20 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   );
 
   const mainTabs = [
-    { label: 'Raw Files Preview', icon: FileText },
-    { label: 'Consolidated Master', icon: Layers },
+    { label: 'Raw Preview', icon: FileText },
     { label: 'Trends & Charts', icon: TrendingUp },
-    { label: 'Comparison Tables (MoM)', icon: BarChart3 },
+    { label: 'MoM Tables', icon: BarChart3 },
     { label: 'Daily Tracker', icon: Calendar },
-    { label: 'City & Region Level', icon: MapPin },
-    { label: 'Ad Type & Campaign Drilldown', icon: Target },
-    { label: 'SKU & Category Insights', icon: ShoppingBag },
+    { label: 'City & Region', icon: MapPin },
+    { label: 'Ad & Campaign', icon: Target },
+    { label: 'SKU & Insights', icon: ShoppingBag },
   ];
 
   return (
     <div className="surface-panel p-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
-          <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
+          <h2 className="font-display text-lg font-bold text-[#14532D] m-0">
             Analytics &amp; Performance Breakdown
           </h2>
           <p className="text-xs text-zinc-500 mt-0.5 mb-0">
@@ -278,7 +276,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               className={`tab-btn ${isActive ? 'active' : ''}`}
               onClick={() => onMainTabChange(idx)}
             >
-              <Icon size={14} className={isActive ? 'text-[#18181B]' : 'text-zinc-500'} />
+              <Icon size={14} className={isActive ? 'text-[#14532D]' : 'text-zinc-500'} />
               <span>{tab.label}</span>
             </button>
           );
@@ -568,46 +566,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 1: CONSOLIDATED MASTER */}
-      {mainTab === 1 && (() => {
-        const previewCols = finalColumns.filter(
-          (c) => !c.startsWith('_') && c !== 'Ad Type Combined' && c !== 'Asset_Clean'
-        );
-        return (
-          <div key="main-1" className="tab-panel-animate">
-            <div className="text-xs text-zinc-500 mb-3 tabular-nums">
-              Combined dataset across all uploaded ad files · Showing first{' '}
-              {Math.min(100, finalDf.length)} of {finalDf.length.toLocaleString('en-US')} rows
-            </div>
-            <DataTable
-              table={{
-                kind: 'flat',
-                columns: previewCols,
-                rows: finalDf.slice(0, 100),
-              }}
-            />
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={async () => {
-                const bytes = await convertDataframeToExcelDownload(
-                  previewCols,
-                  finalDf,
-                  'Consolidated_Master'
-                );
-                triggerExcelDownload(bytes, 'Consolidated_Master_Table.xlsx');
-              }}
-            >
-              <Download size={14} />
-              <span>Download Consolidated Master Table (.xlsx)</span>
-            </button>
-          </div>
-        );
-      })()}
-
-      {/* TAB 2: TRENDS & CHARTS */}
-      {mainTab === 2 && (
-        <div key="main-2" className="tab-panel-animate space-y-5">
+      {/* TAB 1: TRENDS & CHARTS */}
+      {mainTab === 1 && (
+        <div key="main-1" className="tab-panel-animate space-y-5">
           <TrendComboChart
             title="Monthly Performance Trend: Spends vs. Sales & Ad ROAS"
             subtitle="Hover over any month bar group to inspect exact Spends, Sales, ROAS, ACOS, and TACOS."
@@ -669,9 +630,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 3: COMPARISON TABLES (MoM) */}
-      {mainTab === 3 && (
-        <div key={`main-3-${compSubTab}`} className="tab-panel-animate">
+      {/* TAB 2: COMPARISON TABLES (MoM) */}
+      {mainTab === 2 && (
+        <div key={`main-2-${compSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'Monthly Summary',
@@ -873,8 +834,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                               }}
                               className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer transition-colors ${
                                 checked
-                                  ? 'bg-[#18181B] text-[#F8CB46] border-[#18181B]'
-                                  : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
+                                  ? 'bg-[#0C831F] text-white border-[#0C831F]'
+                                  : 'bg-white text-zinc-600 border-zinc-200 hover:border-[#0C831F]/60'
                               }`}
                             >
                               {m}
@@ -993,9 +954,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 4: DAILY TRACKER */}
-      {mainTab === 4 && (
-        <div key="main-4" className="tab-panel-animate">
+      {/* TAB 3: DAILY TRACKER */}
+      {mainTab === 3 && (
+        <div key="main-3" className="tab-panel-animate">
           <h3 className="font-display text-base font-bold text-zinc-900 mb-3">Daily Tracker</h3>
           {hasSalesData ? (
             <>
@@ -1061,9 +1022,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 5: CITY & REGION LEVEL */}
-      {mainTab === 5 && (
-        <div key="main-5" className="tab-panel-animate">
+      {/* TAB 4: CITY & REGION LEVEL */}
+      {mainTab === 4 && (
+        <div key="main-4" className="tab-panel-animate">
           <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
             Region Level Overview &amp; Product / MRP Breakdown
           </h3>
@@ -1196,7 +1157,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                       selState !== 'All Regions' ? ` — ${selState}` : ' — All Regions'
                     } (₹)`}
                     data={regionCityData.mainVarPie}
-                    palette={['#18181B', '#0C831F', '#F8CB46', '#3F3F46', '#16A34A', '#A1A1AA']}
+                    palette={['#0C831F', '#2563EB', '#F8CB46', '#0D9488', '#EA580C', '#6366F1']}
                     showOutsideLabels
                     isVariation
                   />
@@ -1205,7 +1166,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <PieChartCard
                     title="Top 5 Cities Contribution (₹)"
                     data={regionCityData.cityPie}
-                    palette={['#0C831F', '#18181B', '#F8CB46', '#52525B', '#A1A1AA']}
+                    palette={['#0C831F', '#0D9488', '#2563EB', '#EAB308', '#EA580C']}
                     showOutsideLabels={false}
                     isVariation={false}
                   />
@@ -1220,9 +1181,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     {regionCityData.top3RegionsPies.map((rp, idx) => {
                       const regionPalettes = [
-                        ['#18181B', '#0C831F', '#F8CB46', '#52525B', '#A1A1AA'],
-                        ['#0C831F', '#F8CB46', '#18181B', '#16A34A', '#71717A'],
-                        ['#F8CB46', '#18181B', '#0C831F', '#CA8A04', '#71717A'],
+                        ['#0C831F', '#2563EB', '#F8CB46', '#0D9488', '#EA580C'],
+                        ['#2563EB', '#0C831F', '#EAB308', '#14B8A6', '#F97316'],
+                        ['#0D9488', '#0C831F', '#2563EB', '#F8CB46', '#EA580C'],
                       ];
                       if (rp.data.length === 0) {
                         return (
@@ -1252,9 +1213,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 6: AD TYPE & CAMPAIGN DRILLDOWN */}
-      {mainTab === 6 && (
-        <div key={`main-6-${drillSubTab}`} className="tab-panel-animate">
+      {/* TAB 5: AD TYPE & CAMPAIGN DRILLDOWN */}
+      {mainTab === 5 && (
+        <div key={`main-5-${drillSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'Ad Type Performance (Manual & Recommendation)',
@@ -1465,9 +1426,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 7: SKU & CATEGORY INSIGHTS */}
-      {mainTab === 7 && (
-        <div key={`main-7-${insightsSubTab}`} className="tab-panel-animate">
+      {/* TAB 6: SKU & CATEGORY INSIGHTS */}
+      {mainTab === 6 && (
+        <div key={`main-6-${insightsSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'SKU / Product Leaderboard',
