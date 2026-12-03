@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, Download, FileSpreadsheet, Upload } from 'lucide-react';
 import { DashboardTabs } from './components/DashboardTabs';
-import { FileUploadSlot } from './components/FileUploadSlot';
+import { copyTextSafe } from './components/DataTable';
+import { CompactUploadGroup } from './components/FileUploadSlot';
 import { Header, type NavSection } from './components/Header';
 import type { ParsedAdDataset, ParsedSalesDataset } from './types/analytics';
 import { buildMasterWorkbookSheets, getCalendarMonthsAsc, round2 } from './utils/analytics';
@@ -23,6 +24,7 @@ export function App() {
   const [isParsing, setIsParsing] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>('All Months');
   const [isExportingMaster, setIsExportingMaster] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>('uploads');
   const [mainTab, setMainTab] = useState<number>(0);
@@ -204,6 +206,29 @@ export function App() {
     }
   };
 
+  const handleCopySummary = async () => {
+    const lines = [
+      `Blinkit Merger 2026 — Summary (${effectiveSelectedMonth})`,
+      `Metric\tValue`,
+      `Ad Sales\t₹${Math.round(kpis.totalAdSales).toLocaleString('en-US')}`,
+    ];
+    if (hasSalesData) {
+      lines.push(`Overall Sales\t₹${Math.round(kpis.totalOverallSales).toLocaleString('en-US')}`);
+    }
+    lines.push(`Ad ROAS\t${kpis.overallAdRoas.toFixed(2)}x`);
+    if (hasSalesData) {
+      lines.push(`TACOS\t${kpis.overallTacos.toFixed(2)}%`);
+      lines.push(`TROAS\t${kpis.overallTroas.toFixed(2)}`);
+    }
+    lines.push(`Spends\t₹${Math.round(kpis.totalAdSpends).toLocaleString('en-US')}`);
+
+    const ok = await copyTextSafe(lines.join('\n'));
+    if (ok) {
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 1800);
+    }
+  };
+
   const handleNavigate = (section: NavSection) => {
     setActiveNav(section);
     if (section === 'uploads') {
@@ -216,28 +241,28 @@ export function App() {
     }
     if (section === 'overview') {
       overviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else if (section === 'mom') {
+    } else if (section === 'trends') {
       setMainTab(2);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else if (section === 'regional') {
-      setMainTab(4);
+    } else if (section === 'mom') {
+      setMainTab(3);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else if (section === 'drilldown') {
-      setMainTab(5);
+    } else if (section === 'insights') {
+      setMainTab(7);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
   const handleMainTabChange = (idx: number) => {
     setMainTab(idx);
-    if (idx === 2) setActiveNav('mom');
-    else if (idx === 4) setActiveNav('regional');
-    else if (idx === 5) setActiveNav('drilldown');
+    if (idx === 2) setActiveNav('trends');
+    else if (idx === 3) setActiveNav('mom');
+    else if (idx === 7) setActiveNav('insights');
     else setActiveNav('overview');
   };
 
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-700">
+    <div id="top" className="min-h-screen flex flex-col bg-[#FAFAF7] text-zinc-700">
       <Header
         activeSection={activeNav}
         hasData={hasAnalyzedData}
@@ -253,161 +278,75 @@ export function App() {
         }}
       />
 
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 py-8 space-y-8">
-        {/* Hero Intro */}
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-slate-200">
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 py-7 space-y-6">
+        {/* Hero Header */}
+        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-zinc-200">
           <div className="max-w-2xl">
             <h1
-              className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 m-0"
+              className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 m-0"
               style={{ textWrap: 'balance' }}
             >
               Blinkit Merger 2026
             </h1>
-            <p className="text-sm sm:text-base text-slate-600 mt-2 mb-0 leading-relaxed">
-              Consolidate monthly Ad Campaign spreadsheets and Sales Reports to evaluate TACOS,
-              TROAS, Ad ROAS, Month-on-Month pivots, daily pacing, and regional product contribution.
+            <p className="text-sm text-zinc-600 mt-1.5 mb-0 leading-relaxed">
+              Merge monthly Ad Campaign &amp; Sales Reports into copy-ready Arial dashboards, MoM
+              pivots, trend charts, SKU insights, and bordered Excel workbooks.
             </p>
           </div>
-          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 shrink-0">
-            <span>Up to 5 Ad &amp; 5 Sales files</span>
+          <div className="text-xs text-zinc-500 flex flex-wrap items-center gap-2 shrink-0">
+            <span>5 Ad + 5 Sales slots</span>
             <span aria-hidden="true">·</span>
             <span>CSV, XLSX, XLS, XLSB, XLSM</span>
             <span aria-hidden="true">·</span>
-            <span>In-browser processing</span>
+            <span>Local browser engine</span>
           </div>
         </section>
 
-        {/* Data Sources Upload Section */}
-        <section ref={uploadsSectionRef} className="space-y-6 scroll-mt-20">
-          <input
-            ref={batchAdInputRef}
-            type="file"
+        {/* Compact Boxed Upload Panels */}
+        <section ref={uploadsSectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-4 scroll-mt-20">
+          <CompactUploadGroup
+            title="Ad Campaign Reports"
+            subtitle="Drop or select up to 5 monthly Blinkit Ads files"
+            accentColor="yellow"
+            slotPrefix="Ad"
+            slots={adSlots}
             accept={FILE_ACCEPT}
-            multiple
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files) handleBatchAssign(setAdSlots, Array.from(e.target.files));
-              e.target.value = '';
-            }}
+            batchInputRef={batchAdInputRef}
+            onAssignSlot={(idx, files) =>
+              setAdSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+            }
+            onBatchAssign={(files) => handleBatchAssign(setAdSlots, files)}
+            onClearSlot={(idx) =>
+              setAdSlots((prev) => {
+                const next = [...prev];
+                next[idx] = null;
+                return next;
+              })
+            }
+            onClearAll={() => setAdSlots([null, null, null, null, null])}
           />
-          <input
-            ref={batchSalesInputRef}
-            type="file"
+
+          <CompactUploadGroup
+            title="Overall Sales Reports"
+            subtitle="Unlock TACOS, TROAS, Daily Tracker, SKU & Region insights"
+            accentColor="green"
+            slotPrefix="Sales"
+            slots={salesSlots}
             accept={FILE_ACCEPT}
-            multiple
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files) handleBatchAssign(setSalesSlots, Array.from(e.target.files));
-              e.target.value = '';
-            }}
+            batchInputRef={batchSalesInputRef}
+            onAssignSlot={(idx, files) =>
+              setSalesSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+            }
+            onBatchAssign={(files) => handleBatchAssign(setSalesSlots, files)}
+            onClearSlot={(idx) =>
+              setSalesSlots((prev) => {
+                const next = [...prev];
+                next[idx] = null;
+                return next;
+              })
+            }
+            onClearAll={() => setSalesSlots([null, null, null, null, null])}
           />
-
-          {/* Ad Campaign Reports Group */}
-          <div className="surface-panel p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="font-display text-base font-bold text-slate-900 m-0">
-                  Ad Campaign Reports
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5 mb-0">
-                  Upload up to 5 monthly Blinkit Ads files · {uploadedAdFiles.length} of 5 slots loaded
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {uploadedAdFiles.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setAdSlots([null, null, null, null, null])}
-                  >
-                    <Trash2 size={14} />
-                    <span>Clear Ad Files</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => batchAdInputRef.current?.click()}
-                >
-                  <Upload size={14} />
-                  <span>Select Multiple Ad Files</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {adSlots.map((file, i) => (
-                <FileUploadSlot
-                  key={`ad-${i}`}
-                  label={`Ad Report ${i + 1}`}
-                  file={file}
-                  accept={FILE_ACCEPT}
-                  onSelect={(files) => setAdSlots((prev) => assignFilesIntoSlots(prev, i, files))}
-                  onClear={() =>
-                    setAdSlots((prev) => {
-                      const next = [...prev];
-                      next[i] = null;
-                      return next;
-                    })
-                  }
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Sales Reports Group */}
-          <div className="surface-panel p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="font-display text-base font-bold text-slate-900 m-0">
-                  Overall Sales Reports
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5 mb-0">
-                  Upload up to 5 monthly Sales Reports to unlock TACOS, TROAS, Daily Tracker &amp; City insights ·{' '}
-                  {uploadedSalesFiles.length} of 5 slots loaded
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {uploadedSalesFiles.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setSalesSlots([null, null, null, null, null])}
-                  >
-                    <Trash2 size={14} />
-                    <span>Clear Sales Files</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => batchSalesInputRef.current?.click()}
-                >
-                  <Upload size={14} />
-                  <span>Select Multiple Sales Files</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {salesSlots.map((file, i) => (
-                <FileUploadSlot
-                  key={`sales-${i}`}
-                  label={`Sales Report ${i + 1}`}
-                  file={file}
-                  accept={FILE_ACCEPT}
-                  onSelect={(files) => setSalesSlots((prev) => assignFilesIntoSlots(prev, i, files))}
-                  onClear={() =>
-                    setSalesSlots((prev) => {
-                      const next = [...prev];
-                      next[i] = null;
-                      return next;
-                    })
-                  }
-                />
-              ))}
-            </div>
-          </div>
         </section>
 
         {/* Parsing / Error States */}
@@ -435,10 +374,10 @@ export function App() {
             <section ref={overviewSectionRef} className="space-y-4 scroll-mt-20">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900 m-0">
+                  <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
                     Overall Campaign Performance
                   </h2>
-                  <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                  <div className="text-xs text-zinc-500 mt-1 tabular-nums selectable-text">
                     {filteredDf.length.toLocaleString('en-US')} Ad rows
                     {hasSalesData && (
                       <>
@@ -447,26 +386,40 @@ export function App() {
                       </>
                     )}
                     <span aria-hidden="true"> · </span>
-                    {availableMonthsAsc.length} {availableMonthsAsc.length === 1 ? 'Month' : 'Months'}
+                    {availableMonthsAsc.length}{' '}
+                    {availableMonthsAsc.length === 1 ? 'Month' : 'Months'}
                   </div>
                 </div>
 
-                <div className="w-full md:w-80">
-                  <label className="form-label">
-                    Dashboard Month Filter (Excludes Comparison Tables)
-                  </label>
-                  <select
-                    className="form-select"
-                    value={effectiveSelectedMonth}
-                    onChange={(e) => setSelectedMonth(e.target.value)}
+                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 w-full md:w-auto">
+                  <div className="w-full sm:w-64">
+                    <label className="form-label">Dashboard Month Filter</label>
+                    <select
+                      className="form-select"
+                      value={effectiveSelectedMonth}
+                      onChange={(e) => setSelectedMonth(e.target.value)}
+                    >
+                      <option value="All Months">All Months</option>
+                      {availableMonthsAsc.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ minHeight: '36px' }}
+                    onClick={handleCopySummary}
                   >
-                    <option value="All Months">All Months</option>
-                    {availableMonthsAsc.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
+                    {copiedSummary ? (
+                      <Check size={14} className="text-[#0C831F]" />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                    <span>{copiedSummary ? 'Copied Summary' : 'Copy Summary'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -554,10 +507,10 @@ export function App() {
               className="surface-panel p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
             >
               <div>
-                <h2 className="font-display text-lg font-bold text-slate-900 m-0">
+                <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
                   Consolidated Master Workbook &amp; Dumps
                 </h2>
-                <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed">
+                <p className="text-xs text-zinc-500 mt-1.5 mb-0 leading-relaxed selectable-text">
                   Included sheets: {masterSheets.map((s) => s.sheetName).join(' · ')}
                 </p>
               </div>
@@ -578,25 +531,25 @@ export function App() {
           </>
         ) : uploadedAdFiles.length > 0 && !isParsing ? (
           <div className="notice-info">
-            No valid ad campaign rows were detected. Please verify the uploaded spreadsheet sheets and try again.
+            No valid ad campaign rows were detected. Please verify the uploaded spreadsheet sheets and
+            try again.
           </div>
         ) : (
-          <section className="surface-panel p-8 text-center flex flex-col items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700">
+          <section className="surface-panel p-7 text-center flex flex-col items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-[#F8CB46] border border-[#E5B72F] flex items-center justify-center text-[#18181B]">
               <FileSpreadsheet size={22} />
             </div>
-            <h2 className="font-display text-lg font-bold text-slate-900 m-0">
+            <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
               Ready to Merge Your Blinkit Reports
             </h2>
-            <p className="text-sm text-slate-600 max-w-xl m-0">
-              Upload at least one Ad Campaign Report above to generate your performance KPIs,
-              Month-on-Month comparison tables, Daily Tracker, Regional product breakdown, and
-              consolidated multi-sheet Excel dumps.
+            <p className="text-sm text-zinc-600 max-w-xl m-0">
+              Drop files into the compact boxes above to generate KPIs, trend charts, Month-on-Month
+              pivots, SKU &amp; category analytics, and bordered Excel exports.
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                className="btn-primary"
+                className="btn-accent"
                 onClick={() => batchAdInputRef.current?.click()}
               >
                 <Upload size={15} />
@@ -604,7 +557,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-primary"
                 onClick={() => batchSalesInputRef.current?.click()}
               >
                 <Upload size={15} />
@@ -615,8 +568,8 @@ export function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white mt-auto">
-        <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <footer className="border-t border-zinc-200 bg-white mt-auto">
+        <div className="max-w-[1360px] mx-auto px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500">
           <span>Blinkit Merger 2026</span>
           <span>All spreadsheet merging and Excel exports run locally in your browser</span>
         </div>

@@ -4,9 +4,9 @@ import { Download, Upload } from 'lucide-react';
 export type NavSection =
   | 'uploads'
   | 'overview'
+  | 'trends'
   | 'mom'
-  | 'regional'
-  | 'drilldown';
+  | 'insights';
 
 interface HeaderProps {
   activeSection: NavSection;
@@ -26,14 +26,15 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: Array<{ id: NavSection; label: string }> = [
     { id: 'uploads', label: 'Data Sources' },
     { id: 'overview', label: 'Overview' },
+    { id: 'trends', label: 'Trends' },
     { id: 'mom', label: 'MoM Analytics' },
-    { id: 'regional', label: 'Regional Insights' },
-    { id: 'drilldown', label: 'Campaign Drilldown' },
+    { id: 'insights', label: 'Insights' },
   ];
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200">
-      <div className="max-w-[1360px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+    <header className="sticky top-0 z-30 bg-white border-b border-zinc-200">
+      <div className="h-1 w-full bg-[#F8CB46]" aria-hidden="true" />
+      <div className="max-w-[1360px] mx-auto px-6 h-14 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
           href="#top"
@@ -41,11 +42,11 @@ export const Header: React.FC<HeaderProps> = ({
             e.preventDefault();
             onNavigate('uploads');
           }}
-          className="flex items-center gap-2.5 text-slate-900 no-underline whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 text-zinc-900 no-underline whitespace-nowrap shrink-0"
         >
           <svg
-            width="32"
-            height="32"
+            width="30"
+            height="30"
             viewBox="0 0 512 512"
             className="rounded-lg shrink-0"
             aria-hidden="true"
@@ -54,16 +55,16 @@ export const Header: React.FC<HeaderProps> = ({
             <text
               x="256"
               y="320"
-              fontFamily="Outfit, Arial, sans-serif"
+              fontFamily="Arial, Helvetica, sans-serif"
               fontWeight="bold"
               fontSize="210"
               textAnchor="middle"
             >
-              <tspan fill="#0F172A">blink</tspan>
+              <tspan fill="#18181B">blink</tspan>
               <tspan fill="#0C831F">it</tspan>
             </text>
           </svg>
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          <span className="text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0">
             Blinkit Merger 2026
           </span>
         </a>
@@ -82,8 +83,8 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => onNavigate(item.id)}
                 className={`relative py-1.5 bg-transparent border-0 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                   isActive
-                    ? 'text-slate-900 font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-zinc-900 font-bold'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 {item.label}

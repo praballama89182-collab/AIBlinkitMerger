@@ -6,7 +6,9 @@ import {
   FileText,
   Layers,
   MapPin,
+  ShoppingBag,
   Target,
+  TrendingUp,
 } from 'lucide-react';
 import type {
   AdRow,
@@ -19,10 +21,17 @@ import {
   classifyAdBucket,
   computeAdPerfRows,
   countOrders,
+  createCategoryPerformanceTables,
   createDailyTrackerTable,
+  createDailyTrendSeries,
+  createDayOfWeekAnalysisTable,
+  createEfficiencyDiagnosticsTables,
   createMomComparisonTable,
   createMonthlySummaryDaywiseTable,
   createMonthlySummaryTable,
+  createMonthlyTrendSeries,
+  createSkuPerformanceTable,
+  createTopEntitiesBarData,
   createWeeklyComparisonTableWithSales,
   MONTH_ORDER_ASC,
   round2,
@@ -34,6 +43,7 @@ import {
   triggerExcelDownload,
 } from '../utils/excelExport';
 import { formatDateYmd } from '../utils/parsers';
+import { RankedHorizontalBarChart, TrendComboChart } from './BarTrendChart';
 import { DataTable } from './DataTable';
 import { PieChartCard } from './PieChartCard';
 
@@ -61,7 +71,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const { finalDf, columns: finalColumns, rawFilesDict, matchCol, targetCol } = adData;
   const { masterSalesDf, columns: salesColumns } = salesData;
 
-  // Tab 1 sub-tabs
+  // Tab 0 sub-tabs (Raw Files Preview)
   const [rawSubTab, setRawSubTab] = useState<number>(0);
   const fileNames = useMemo(() => Object.keys(rawFilesDict), [rawFilesDict]);
   const [selRawFile, setSelRawFile] = useState<string>('');
@@ -75,6 +85,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
   const [selAdsRawCampaign, setSelAdsRawCampaign] = useState<string>('All Campaigns');
   const [salesRawSyllable, setSalesRawSyllable] = useState<string>('');
+
+  // Tab 2 (Trends & Charts)
+  const [trendDailyMonth, setTrendDailyMonth] = useState<string>('');
+  const activeTrendMonth = availableMonthsAsc.includes(trendDailyMonth)
+    ? trendDailyMonth
+    : availableMonthsAsc[0] || '';
 
   // Tab 3 sub-tabs (Comparison Tables MoM)
   const [compSubTab, setCompSubTab] = useState<number>(0);
@@ -97,6 +113,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const [drillSubTab, setDrillSubTab] = useState<number>(0);
   const [selDrillCamp, setSelDrillCamp] = useState<string>('');
 
+  // Tab 7 SKU & Category Insights
+  const [insightsSubTab, setInsightsSubTab] = useState<number>(0);
+  const [skuSearchQuery, setSkuSearchQuery] = useState<string>('');
+
   const stripFileExt = (name: string) => {
     const i = name.lastIndexOf('.');
     return i > 0 ? name.slice(0, i) : name;
@@ -118,6 +138,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const effectiveKwEnd = kwEndDate || kwDateBounds?.max || '';
   const effectiveKwMonths = kwMonths.filter((m) => availableMonthsAsc.includes(m));
 
+  const campCol = useMemo(
+    () =>
+      ['Campaign Name', 'Campaign', 'CampaignId', 'Campaign ID'].find((c) =>
+        finalColumns.includes(c)
+      ) ?? null,
+    [finalColumns]
+  );
+
   const kwCol = useMemo(
     () => ['Search Term', 'Keyword', 'Targeting Value'].find((c) => finalColumns.includes(c)) ?? null,
     [finalColumns]
@@ -126,16 +154,35 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   // Memoized MoM pivots
   const momTables = useMemo(() => {
     const monthlySummary = createMonthlySummaryTable(finalDf, masterSalesDf);
-    const campMom = finalColumns.includes('Campaign Name')
-      ? createMomComparisonTable(finalDf, 'Campaign Name')
-      : null;
+    const campMom = campCol ? createMomComparisonTable(finalDf, campCol) : null;
     const adTypeMom = createMomComparisonTable(finalDf, 'Ad Type Combined');
     const assetMom = createMomComparisonTable(finalDf, 'Asset_Clean');
     if (assetMom) assetMom.indexName = 'ASSET';
     const kwMom = kwCol ? createMomComparisonTable(finalDf, kwCol) : null;
     const weeklyMom = createWeeklyComparisonTableWithSales(finalDf, masterSalesDf);
     return { monthlySummary, campMom, adTypeMom, assetMom, kwMom, weeklyMom };
-  }, [finalDf, finalColumns, masterSalesDf, kwCol]);
+  }, [finalDf, campCol, masterSalesDf, kwCol]);
+
+  // Trends & Charts data
+  const monthlyTrendSeries = useMemo(
+    () => createMonthlyTrendSeries(finalDf, masterSalesDf),
+    [finalDf, masterSalesDf]
+  );
+
+  const dailyTrendSeries = useMemo(
+    () => (activeTrendMonth ? createDailyTrendSeries(finalDf, masterSalesDf, activeTrendMonth) : []),
+    [finalDf, masterSalesDf, activeTrendMonth]
+  );
+
+  const topCampaignBars = useMemo(
+    () => createTopEntitiesBarData(filteredDf, campCol, 10),
+    [filteredDf, campCol]
+  );
+
+  const topKeywordBars = useMemo(
+    () => createTopEntitiesBarData(filteredDf, kwCol, 10),
+    [filteredDf, kwCol]
+  );
 
   // Tab 5 Region/City analytics
   const salesMonthsAvail = useMemo(() => {
@@ -163,24 +210,57 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     }));
   }, [filteredDf, matchCol, targetCol]);
 
+  // Tab 7 SKU & Category Insights data
+  const skuTable = useMemo(
+    () =>
+      hasSalesData
+        ? createSkuPerformanceTable(masterSalesDf, salesColumns, selectedMonth, skuSearchQuery)
+        : { kind: 'flat' as const, columns: [], rows: [] },
+    [hasSalesData, masterSalesDf, salesColumns, selectedMonth, skuSearchQuery]
+  );
+
+  const categoryTables = useMemo(
+    () =>
+      createCategoryPerformanceTables(
+        finalDf,
+        finalColumns,
+        masterSalesDf,
+        salesColumns,
+        selectedMonth
+      ),
+    [finalDf, finalColumns, masterSalesDf, salesColumns, selectedMonth]
+  );
+
+  const dowAnalysis = useMemo(
+    () => createDayOfWeekAnalysisTable(finalDf, masterSalesDf, selectedMonth),
+    [finalDf, masterSalesDf, selectedMonth]
+  );
+
+  const efficiencyDiagnostics = useMemo(
+    () => createEfficiencyDiagnosticsTables(filteredDf, finalColumns, selectedMonth),
+    [filteredDf, finalColumns, selectedMonth]
+  );
+
   const mainTabs = [
     { label: 'Raw Files Preview', icon: FileText },
     { label: 'Consolidated Master', icon: Layers },
+    { label: 'Trends & Charts', icon: TrendingUp },
     { label: 'Comparison Tables (MoM)', icon: BarChart3 },
     { label: 'Daily Tracker', icon: Calendar },
     { label: 'City & Region Level', icon: MapPin },
     { label: 'Ad Type & Campaign Drilldown', icon: Target },
+    { label: 'SKU & Category Insights', icon: ShoppingBag },
   ];
 
   return (
     <div className="surface-panel p-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
-          <h2 className="font-display text-lg font-bold text-slate-900 m-0">
+          <h2 className="font-display text-lg font-bold text-zinc-900 m-0">
             Analytics &amp; Performance Breakdown
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Inspect raw sheets, consolidated master rows, month-on-month pivots, daily pacing, and regional splits.
+          <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+            All metrics, charts, and tables render in Arial and support direct copy-paste or bordered Excel export.
           </p>
         </div>
       </div>
@@ -188,25 +268,26 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       <div className="tabs-bar mb-5" role="tablist" aria-label="Analytics sections">
         {mainTabs.map((tab, idx) => {
           const Icon = tab.icon;
+          const isActive = mainTab === idx;
           return (
             <button
               key={tab.label}
               type="button"
               role="tab"
-              aria-selected={mainTab === idx}
-              className={`tab-btn ${mainTab === idx ? 'active' : ''}`}
+              aria-selected={isActive}
+              className={`tab-btn ${isActive ? 'active' : ''}`}
               onClick={() => onMainTabChange(idx)}
             >
-              <Icon size={14} className={mainTab === idx ? 'text-[#0C831F]' : 'text-slate-500'} />
+              <Icon size={14} className={isActive ? 'text-[#18181B]' : 'text-zinc-500'} />
               <span>{tab.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* TAB 1: RAW FILES PREVIEW */}
+      {/* TAB 0: RAW FILES PREVIEW */}
       {mainTab === 0 && (
-        <div>
+        <div key={`main-0-${rawSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'Standard File & Sheet Inspector',
@@ -225,7 +306,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           </div>
 
           {rawSubTab === 0 && (
-            <div>
+            <div className="tab-panel-animate">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                 <div>
                   <label className="form-label">Select Uploaded File to Preview</label>
@@ -259,7 +340,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
               {activeRawFile && activeRawSheet && rawFilesDict[activeRawFile]?.[activeRawSheet] && (
                 <>
-                  <div className="text-xs text-slate-500 mb-2 tabular-nums">
+                  <div className="text-xs text-zinc-500 mb-2 tabular-nums">
                     Showing first {Math.min(100, rawFilesDict[activeRawFile][activeRawSheet].rows.length)} of{' '}
                     {rawFilesDict[activeRawFile][activeRawSheet].rows.length.toLocaleString('en-US')} rows ·{' '}
                     {rawFilesDict[activeRawFile][activeRawSheet].columns.length} columns
@@ -296,17 +377,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           )}
 
           {rawSubTab === 1 && (() => {
-            const campColName =
-              ['Campaign Name', 'Campaign', 'CampaignId', 'Campaign ID'].find((c) =>
-                finalColumns.includes(c)
-              ) ?? null;
-            if (!campColName) {
+            if (!campCol) {
               return <div className="notice-info">Campaign Name column not found in ads data.</div>;
             }
             const uniqueCamps = Array.from(
               new Set(
                 finalDf
-                  .map((r) => r[campColName])
+                  .map((r) => (r as Record<string, any>)[campCol])
                   .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
                   .map((v) => String(v))
               )
@@ -315,7 +392,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             const adsFilteredRaw =
               selAdsRawCampaign === 'All Campaigns'
                 ? finalDf
-                : finalDf.filter((r) => String(r[campColName]) === selAdsRawCampaign);
+                : finalDf.filter(
+                    (r) => String((r as Record<string, any>)[campCol]) === selAdsRawCampaign
+                  );
 
             const fAdSales = round2(adsFilteredRaw.reduce((s, r) => s + r._sales, 0));
             const fAdSpends = round2(adsFilteredRaw.reduce((s, r) => s + r._budget_consumed, 0));
@@ -324,7 +403,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             const previewCols = finalColumns.filter((c) => !c.startsWith('_'));
 
             return (
-              <div>
+              <div className="tab-panel-animate">
                 <div className="max-w-lg mb-4">
                   <label className="form-label">Select Campaign Name for Ads Raw View &amp; Export</label>
                   <select
@@ -352,7 +431,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Filtered Ad ROAS</div>
-                    <div className="kpi-value">{fAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0C831F]">{fAdRoas.toFixed(2)}x</div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Filtered Impressions</div>
@@ -360,7 +439,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                 </div>
 
-                <div className="text-xs text-slate-500 mb-2 tabular-nums">
+                <div className="text-xs text-zinc-500 mb-2 tabular-nums">
                   Previewing first {Math.min(200, adsFilteredRaw.length)} of{' '}
                   {adsFilteredRaw.length.toLocaleString('en-US')} matching rows
                 </div>
@@ -408,7 +487,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             const q = salesRawSyllable.trim().toLowerCase();
             const salesFilteredRaw = q
               ? masterSalesDf.filter((r) =>
-                  String(r[prodColName] ?? '')
+                  String((r as Record<string, any>)[prodColName] ?? '')
                     .toLowerCase()
                     .includes(q)
                 )
@@ -421,7 +500,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             const previewCols = salesColumns.filter((c) => !c.startsWith('_'));
 
             return (
-              <div>
+              <div className="tab-panel-animate">
                 <div className="max-w-lg mb-4">
                   <label className="form-label">
                     Product Name Syllable / Keyword (e.g., &apos;oil&apos;, &apos;masala&apos;, &apos;atta&apos;)
@@ -456,7 +535,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                 </div>
 
-                <div className="text-xs text-slate-500 mb-2 tabular-nums">
+                <div className="text-xs text-zinc-500 mb-2 tabular-nums">
                   Previewing first {Math.min(200, salesFilteredRaw.length)} of{' '}
                   {salesFilteredRaw.length.toLocaleString('en-US')} matching rows
                 </div>
@@ -489,14 +568,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 2: CONSOLIDATED MASTER */}
+      {/* TAB 1: CONSOLIDATED MASTER */}
       {mainTab === 1 && (() => {
         const previewCols = finalColumns.filter(
           (c) => !c.startsWith('_') && c !== 'Ad Type Combined' && c !== 'Asset_Clean'
         );
         return (
-          <div>
-            <div className="text-xs text-slate-500 mb-3 tabular-nums">
+          <div key="main-1" className="tab-panel-animate">
+            <div className="text-xs text-zinc-500 mb-3 tabular-nums">
               Combined dataset across all uploaded ad files · Showing first{' '}
               {Math.min(100, finalDf.length)} of {finalDf.length.toLocaleString('en-US')} rows
             </div>
@@ -526,9 +605,73 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         );
       })()}
 
-      {/* TAB 3: COMPARISON TABLES (MoM) */}
+      {/* TAB 2: TRENDS & CHARTS */}
       {mainTab === 2 && (
-        <div>
+        <div key="main-2" className="tab-panel-animate space-y-5">
+          <TrendComboChart
+            title="Monthly Performance Trend: Spends vs. Sales & Ad ROAS"
+            subtitle="Hover over any month bar group to inspect exact Spends, Sales, ROAS, ACOS, and TACOS."
+            data={monthlyTrendSeries}
+            showOverallSales={hasSalesData}
+          />
+
+          <div className="surface-panel p-4 bg-[#FAFAF7]">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-900 m-0">
+                  Daily Pacing Trend (Spends, Ad Sales &amp; Ad ROAS)
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+                  Track day-by-day volatility and spot high-efficiency scaling days.
+                </p>
+              </div>
+              {availableMonthsAsc.length > 0 && (
+                <div className="w-full sm:w-56">
+                  <label className="form-label">Select Month</label>
+                  <select
+                    className="form-select"
+                    value={activeTrendMonth}
+                    onChange={(e) => setTrendDailyMonth(e.target.value)}
+                  >
+                    {availableMonthsAsc.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {dailyTrendSeries.length > 0 ? (
+              <TrendComboChart
+                title={`Daily Trajectory — ${activeTrendMonth}`}
+                data={dailyTrendSeries}
+                showOverallSales={hasSalesData}
+              />
+            ) : (
+              <div className="notice-info">No daily trend points found for {activeTrendMonth}.</div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <RankedHorizontalBarChart
+              title={`Top 10 Campaigns by Spends (${selectedMonth})`}
+              subtitle="Spends vs. Ad Sales & resulting ROAS"
+              items={topCampaignBars}
+            />
+            <RankedHorizontalBarChart
+              title={`Top 10 Keywords / Search Terms (${selectedMonth})`}
+              subtitle="Spends vs. Ad Sales & resulting ROAS"
+              items={topKeywordBars}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: COMPARISON TABLES (MoM) */}
+      {mainTab === 3 && (
+        <div key={`main-3-${compSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'Monthly Summary',
@@ -559,7 +702,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               selMsMonth === 'All Months' ? 'Monthly_Summary' : `Monthly_Summary_${selMsMonth}`;
 
             return (
-              <div>
+              <div className="tab-panel-animate">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
                   <div className="w-full sm:max-w-sm">
                     <label className="form-label">
@@ -607,8 +750,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           })()}
 
           {compSubTab === 1 && (
-            <div>
-              <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+            <div className="tab-panel-animate">
+              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
                 Campaign Comparison Table
               </h3>
               {momTables.campMom ? (
@@ -633,8 +776,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           )}
 
           {compSubTab === 2 && (
-            <div>
-              <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+            <div className="tab-panel-animate">
+              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
                 Ad Type Comparison Table
               </h3>
               {momTables.adTypeMom ? (
@@ -659,8 +802,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           )}
 
           {compSubTab === 3 && (
-            <div>
-              <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+            <div className="tab-panel-animate">
+              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
                 Recommendation Asset Comparison Table
               </h3>
               {momTables.assetMom ? (
@@ -705,12 +848,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
 
             return (
-              <div>
-                <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+              <div className="tab-panel-animate">
+                <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
                   Keyword Performance &amp; Comparison
                 </h3>
 
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4">
+                <div className="bg-[#FAFAF7] border border-zinc-200 rounded-xl p-4 mb-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="form-label">Filter by Month(s)</label>
@@ -728,10 +871,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                                   setKwMonths([...activeMonths, m]);
                                 }
                               }}
-                              className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer transition-colors ${
+                              className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer transition-colors ${
                                 checked
-                                  ? 'bg-slate-900 text-white border-slate-900'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                                  ? 'bg-[#18181B] text-[#F8CB46] border-[#18181B]'
+                                  : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
                               }`}
                             >
                               {m}
@@ -753,7 +896,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                             max={kwDateBounds.max}
                             onChange={(e) => setKwStartDate(e.target.value)}
                           />
-                          <span className="text-xs text-slate-500 shrink-0">to</span>
+                          <span className="text-xs text-zinc-500 shrink-0">to</span>
                           <input
                             type="date"
                             className="form-input"
@@ -764,7 +907,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                           />
                         </div>
                       ) : (
-                        <div className="text-xs text-slate-500">No valid dates available.</div>
+                        <div className="text-xs text-zinc-500">No valid dates available.</div>
                       )}
                     </div>
                   </div>
@@ -793,8 +936,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           })()}
 
           {compSubTab === 5 && (
-            <div>
-              <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+            <div className="tab-panel-animate">
+              <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
                 Weekly Comparison Table
               </h3>
               {momTables.weeklyMom.rows.length > 0 ? (
@@ -819,13 +962,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           )}
 
           {compSubTab === 6 && (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-5">
-              <h3 className="font-display text-base font-bold text-slate-900 mt-0 mb-1">
+            <div className="tab-panel-animate bg-[#FAFAF7] border border-zinc-200 rounded-xl p-5">
+              <h3 className="font-display text-base font-bold text-zinc-900 mt-0 mb-1">
                 Download All MoM Tables in One Workbook
               </h3>
-              <p className="text-sm text-slate-600 mb-4">
-                Exports a compact, landscape-formatted Excel workbook containing separate sheets for
-                Monthly Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, and Weekly MoM.
+              <p className="text-sm text-zinc-600 mb-4">
+                Exports a bordered, Arial-formatted Excel workbook containing separate sheets for Monthly
+                Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, and Weekly MoM.
               </p>
               <button
                 type="button"
@@ -851,9 +994,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       )}
 
       {/* TAB 4: DAILY TRACKER */}
-      {mainTab === 3 && (
-        <div>
-          <h3 className="font-display text-base font-bold text-slate-900 mb-3">Daily Tracker</h3>
+      {mainTab === 4 && (
+        <div key="main-4" className="tab-panel-animate">
+          <h3 className="font-display text-base font-bold text-zinc-900 mb-3">Daily Tracker</h3>
           {hasSalesData ? (
             <>
               <div className="max-w-xs mb-4">
@@ -918,10 +1061,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 5: CITY LEVEL */}
-      {mainTab === 4 && (
-        <div>
-          <h3 className="font-display text-base font-bold text-slate-900 mb-3">
+      {/* TAB 5: CITY & REGION LEVEL */}
+      {mainTab === 5 && (
+        <div key="main-5" className="tab-panel-animate">
+          <h3 className="font-display text-base font-bold text-zinc-900 mb-3">
             Region Level Overview &amp; Product / MRP Breakdown
           </h3>
           {hasSalesData && regionCityData ? (
@@ -993,7 +1136,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
               </div>
 
-              <h4 className="text-sm font-bold text-slate-900 mb-2">Region-Wise Sales &amp; Orders</h4>
+              <h4 className="text-sm font-bold text-zinc-900 mb-2">Region-Wise Sales &amp; Orders</h4>
               <DataTable table={regionCityData.regionSummaryTable} />
               <div className="mb-6">
                 <button
@@ -1015,7 +1158,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </button>
               </div>
 
-              <h4 className="text-sm font-bold text-slate-900 mb-2">
+              <h4 className="text-sm font-bold text-zinc-900 mb-2">
                 Region → Product → MRP Breakdown
               </h4>
               <DataTable table={regionCityData.stackedTable} highlightRegionRows />
@@ -1041,8 +1184,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
               )}
 
-              <hr className="border-slate-200 my-6" />
-              <h4 className="font-display text-base font-bold text-slate-900 mb-3">
+              <hr className="border-zinc-200 my-6" />
+              <h4 className="font-display text-base font-bold text-zinc-900 mb-3">
                 Product Variation &amp; Top Cities Contribution
               </h4>
 
@@ -1053,7 +1196,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                       selState !== 'All Regions' ? ` — ${selState}` : ' — All Regions'
                     } (₹)`}
                     data={regionCityData.mainVarPie}
-                    palette={['#0F172A', '#1E3A5F', '#0C831F', '#2F5D62', '#64748B', '#94A3B8']}
+                    palette={['#18181B', '#0C831F', '#F8CB46', '#3F3F46', '#16A34A', '#A1A1AA']}
                     showOutsideLabels
                     isVariation
                   />
@@ -1062,7 +1205,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <PieChartCard
                     title="Top 5 Cities Contribution (₹)"
                     data={regionCityData.cityPie}
-                    palette={['#0C831F', '#15803D', '#2F5D62', '#475569', '#94A3B8']}
+                    palette={['#0C831F', '#18181B', '#F8CB46', '#52525B', '#A1A1AA']}
                     showOutsideLabels={false}
                     isVariation={false}
                   />
@@ -1071,15 +1214,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
               {regionCityData.top3RegionsPies.length > 0 && (
                 <div>
-                  <div className="text-sm font-semibold text-slate-900 mb-3">
+                  <div className="text-sm font-bold text-zinc-900 mb-3">
                     Product Variation Contribution — Top 3 Regions
                   </div>
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                     {regionCityData.top3RegionsPies.map((rp, idx) => {
                       const regionPalettes = [
-                        ['#0F172A', '#1E293B', '#334155', '#64748B', '#94A3B8'],
-                        ['#0C831F', '#15803D', '#2F5D62', '#6B9A9E', '#93B8BB'],
-                        ['#1E3A5F', '#33546D', '#5B7F95', '#87A8BD', '#BFD4E3'],
+                        ['#18181B', '#0C831F', '#F8CB46', '#52525B', '#A1A1AA'],
+                        ['#0C831F', '#F8CB46', '#18181B', '#16A34A', '#71717A'],
+                        ['#F8CB46', '#18181B', '#0C831F', '#CA8A04', '#71717A'],
                       ];
                       if (rp.data.length === 0) {
                         return (
@@ -1110,8 +1253,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       )}
 
       {/* TAB 6: AD TYPE & CAMPAIGN DRILLDOWN */}
-      {mainTab === 5 && (
-        <div>
+      {mainTab === 6 && (
+        <div key={`main-6-${drillSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
             {[
               'Ad Type Performance (Manual & Recommendation)',
@@ -1149,9 +1292,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             if (otherDf.length > 0) exportSheets.Other_Ad_Types = otherTbl;
 
             return (
-              <div className="space-y-5">
+              <div className="tab-panel-animate space-y-5">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900 mb-2">1. Manual Ads Performance</h4>
+                  <h4 className="text-sm font-bold text-zinc-900 mb-2">1. Manual Ads Performance</h4>
                   {manualDf.length > 0 ? (
                     <DataTable table={manualTbl} />
                   ) : (
@@ -1160,13 +1303,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
 
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900 mb-2">
+                  <h4 className="text-sm font-bold text-zinc-900 mb-2">
                     2. Recommendation Ads Overall Performance
                   </h4>
                   {recDf.length > 0 ? (
                     <>
                       <DataTable table={recOverallTbl} />
-                      <h5 className="text-xs font-bold text-slate-700 mt-4 mb-2">
+                      <h5 className="text-xs font-bold text-zinc-700 mt-4 mb-2">
                         Recommendation Ads — Asset-Wise Breakdown
                       </h5>
                       <DataTable table={assetWiseTbl} />
@@ -1180,7 +1323,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                 {otherDf.length > 0 && (
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900 mb-2">
+                    <h4 className="text-sm font-bold text-zinc-900 mb-2">
                       3. Other Ad Types Performance
                     </h4>
                     <DataTable table={otherTbl} />
@@ -1208,20 +1351,11 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           })()}
 
           {drillSubTab === 1 && (() => {
-            const campColDrill =
-              ['Campaign Name', 'Campaign', 'CampaignId', 'Campaign ID'].find((c) =>
-                finalColumns.includes(c)
-              ) ?? null;
-            const kwColDrill =
-              ['Search Term', 'Keyword', 'Targeting Value'].find((c) =>
-                finalColumns.includes(c)
-              ) ?? null;
-
-            if (!campColDrill) {
+            if (!campCol) {
               return <div className="notice-info">Campaign Name column not found in uploaded ad data.</div>;
             }
 
-            const campOverviewTbl = computeAdPerfRows(adDrillDf, campColDrill, 'CAMPAIGN NAME');
+            const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME');
             const campChoices = campOverviewTbl.rows
               .map((r) => String(r['CAMPAIGN NAME']))
               .filter((x) => x !== 'Grand Total');
@@ -1231,12 +1365,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
             const cSub = activeCamp
               ? adDrillDf.filter(
-                  (r) => String((r as Record<string, any>)[campColDrill] ?? '').trim() === activeCamp
+                  (r) => String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp
                 )
               : [];
             const kwExpTbl =
-              kwColDrill && cSub.length > 0
-                ? computeAdPerfRows(cSub, kwColDrill, 'KEYWORD')
+              kwCol && cSub.length > 0
+                ? computeAdPerfRows(cSub, kwCol, 'KEYWORD')
                 : { kind: 'flat' as const, columns: [], rows: [] };
             const cRecSub = cSub.filter((r) => r._ad_bucket === 'Recommendation Ads');
             const cAssetTbl =
@@ -1245,8 +1379,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 : { kind: 'flat' as const, columns: [], rows: [] };
 
             return (
-              <div>
-                <h4 className="text-sm font-bold text-slate-900 mb-2">Campaign-Wise Overview</h4>
+              <div className="tab-panel-animate">
+                <h4 className="text-sm font-bold text-zinc-900 mb-2">Campaign-Wise Overview</h4>
                 <DataTable table={campOverviewTbl} />
 
                 {campChoices.length > 0 && (
@@ -1268,13 +1402,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                     {activeCamp && (
                       <div className="pt-2">
-                        <div className="text-sm font-bold text-slate-900 mb-3">
+                        <div className="text-sm font-bold text-zinc-900 mb-3">
                           Expanded View for Campaign: {activeCamp}
                         </div>
 
-                        {kwColDrill ? (
+                        {kwCol ? (
                           <div className="mb-4">
-                            <div className="text-xs font-semibold text-slate-700 mb-2">
+                            <div className="text-xs font-semibold text-zinc-700 mb-2">
                               Keyword / Search Term Breakdown
                             </div>
                             {kwExpTbl.rows.length > 0 ? (
@@ -1291,7 +1425,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
                         {cRecSub.length > 0 && (
                           <div className="mb-4">
-                            <div className="text-xs font-semibold text-slate-700 mb-2">
+                            <div className="text-xs font-semibold text-zinc-700 mb-2">
                               Recommendation Asset-Level Breakdown
                             </div>
                             <DataTable table={cAssetTbl} />
@@ -1305,7 +1439,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                             const drillSheets: Record<string, FlatTable> = {
                               Campaign_Overview: campOverviewTbl,
                             };
-                            if (kwColDrill && kwExpTbl.rows.length > 0) {
+                            if (kwCol && kwExpTbl.rows.length > 0) {
                               drillSheets.Campaign_Keywords = kwExpTbl;
                             }
                             if (cRecSub.length > 0 && cAssetTbl.rows.length > 0) {
@@ -1328,6 +1462,251 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </div>
             );
           })()}
+        </div>
+      )}
+
+      {/* TAB 7: SKU & CATEGORY INSIGHTS */}
+      {mainTab === 7 && (
+        <div key={`main-7-${insightsSubTab}`} className="tab-panel-animate">
+          <div className="subtabs-bar">
+            {[
+              'SKU / Product Leaderboard',
+              'Category Matrix',
+              'Day-of-Week (Mon–Sun)',
+              'Spend Waste & ROAS Winners',
+            ].map((t, idx) => (
+              <button
+                key={t}
+                type="button"
+                className={`subtab-btn ${insightsSubTab === idx ? 'active' : ''}`}
+                onClick={() => setInsightsSubTab(idx)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
+          {insightsSubTab === 0 && (
+            <div className="tab-panel-animate">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="font-display text-base font-bold text-zinc-900 m-0">
+                    SKU / Product Sales Leaderboard ({selectedMonth})
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5 mb-0">
+                    Ranked by gross sales contribution across uploaded sales sheets.
+                  </p>
+                </div>
+                {hasSalesData && (
+                  <div className="w-full sm:w-72">
+                    <label className="form-label">Filter Product or Item ID</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={skuSearchQuery}
+                      onChange={(e) => setSkuSearchQuery(e.target.value)}
+                      placeholder="Search product name or ID..."
+                    />
+                  </div>
+                )}
+              </div>
+
+              {hasSalesData ? (
+                skuTable.rows.length > 0 ? (
+                  <>
+                    <DataTable table={skuTable} />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={async () => {
+                        const bytes = await styleAndExportPivot(skuTable, 'SKU_Leaderboard');
+                        triggerExcelDownload(
+                          bytes,
+                          `SKU_Leaderboard_${selectedMonth.replace(/ /g, '_')}.xlsx`
+                        );
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download SKU Leaderboard (.xlsx)</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="notice-info">No SKUs match the selected month or search filter.</div>
+                )
+              ) : (
+                <div className="notice-info">
+                  Please upload a Sales Report to inspect the SKU / Product Leaderboard.
+                </div>
+              )}
+            </div>
+          )}
+
+          {insightsSubTab === 1 && (
+            <div className="tab-panel-animate space-y-6">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900 mb-2">
+                  Sales Category Contribution ({selectedMonth})
+                </h3>
+                {categoryTables.salesCategoryTable.rows.length > 0 ? (
+                  <>
+                    <DataTable table={categoryTables.salesCategoryTable} />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={async () => {
+                        const bytes = await styleAndExportPivot(
+                          categoryTables.salesCategoryTable,
+                          'Sales_Category_Matrix'
+                        );
+                        triggerExcelDownload(
+                          bytes,
+                          `Sales_Category_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`
+                        );
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download Sales Category Matrix (.xlsx)</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="notice-info">
+                    No category column detected in uploaded Sales Reports for {selectedMonth}.
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900 mb-2">
+                  Ad Category &amp; Sub-Category Performance ({selectedMonth})
+                </h3>
+                {categoryTables.adCategoryTable.rows.length > 0 ? (
+                  <>
+                    <DataTable table={categoryTables.adCategoryTable} />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={async () => {
+                        const bytes = await styleAndExportPivot(
+                          categoryTables.adCategoryTable,
+                          'Ad_Category_Matrix'
+                        );
+                        triggerExcelDownload(
+                          bytes,
+                          `Ad_Category_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`
+                        );
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download Ad Category Matrix (.xlsx)</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="notice-info">
+                    No Category column found in the uploaded Ad Campaign Reports.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {insightsSubTab === 2 && (
+            <div className="tab-panel-animate space-y-4">
+              <div>
+                <h3 className="font-display text-base font-bold text-zinc-900 mb-1">
+                  Day-of-Week Pacing (Monday – Sunday · {selectedMonth})
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0 mb-3">
+                  Identify weekday vs. weekend spend efficiency, ROAS peaks, and TACOS shifts.
+                </p>
+              </div>
+              <TrendComboChart
+                title={`Weekday Performance Curve — ${selectedMonth}`}
+                data={dowAnalysis.chartPoints}
+                showOverallSales={hasSalesData}
+              />
+              <DataTable table={dowAnalysis.table} />
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={async () => {
+                  const bytes = await styleAndExportPivot(dowAnalysis.table, 'Day_of_Week_Analysis');
+                  triggerExcelDownload(
+                    bytes,
+                    `Day_of_Week_Analysis_${selectedMonth.replace(/ /g, '_')}.xlsx`
+                  );
+                }}
+              >
+                <Download size={14} />
+                <span>Download Day-of-Week Analysis (.xlsx)</span>
+              </button>
+            </div>
+          )}
+
+          {insightsSubTab === 3 && (
+            <div className="tab-panel-animate space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="kpi-card">
+                  <div className="kpi-label">Zero-Sales Ad Spend Waste ({selectedMonth})</div>
+                  <div className="kpi-value text-[#B45309]">
+                    ₹{Math.round(efficiencyDiagnostics.totalWastedSpend).toLocaleString('en-US')}
+                  </div>
+                  <div className="kpi-hint">Keywords/campaigns with Spends &gt; 0 and ₹0 Ad Sales</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">Wasted Spend Share of Total Spend</div>
+                  <div className="kpi-value">{efficiencyDiagnostics.wasteRatioPct.toFixed(2)}%</div>
+                  <div className="kpi-hint">Immediate bid-optimization opportunity</div>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                  Zero-Sales Spend Drain (Ranked by Highest Spend)
+                </h4>
+                {efficiencyDiagnostics.wasteTable.rows.length > 0 ? (
+                  <DataTable table={efficiencyDiagnostics.wasteTable} />
+                ) : (
+                  <div className="notice-info">No zero-sales spend waste detected for this period.</div>
+                )}
+              </div>
+
+              <div>
+                <h4 className="text-sm font-bold text-zinc-900 mb-2">
+                  Top High-ROAS Performers (Top 50)
+                </h4>
+                {efficiencyDiagnostics.winnersTable.rows.length > 0 ? (
+                  <DataTable table={efficiencyDiagnostics.winnersTable} />
+                ) : (
+                  <div className="notice-info">No revenue-generating keywords/campaigns detected.</div>
+                )}
+              </div>
+
+              {(efficiencyDiagnostics.wasteTable.rows.length > 0 ||
+                efficiencyDiagnostics.winnersTable.rows.length > 0) && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={async () => {
+                    const diagSheets: Record<string, FlatTable> = {};
+                    if (efficiencyDiagnostics.wasteTable.rows.length > 0) {
+                      diagSheets.Zero_Sales_Waste = efficiencyDiagnostics.wasteTable;
+                    }
+                    if (efficiencyDiagnostics.winnersTable.rows.length > 0) {
+                      diagSheets.Top_ROAS_Winners = efficiencyDiagnostics.winnersTable;
+                    }
+                    const bytes = await exportCompactMomWorkbook(diagSheets);
+                    triggerExcelDownload(
+                      bytes,
+                      `Efficiency_Diagnostics_${selectedMonth.replace(/ /g, '_')}.xlsx`
+                    );
+                  }}
+                >
+                  <Download size={14} />
+                  <span>Download Efficiency Diagnostics (.xlsx)</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 import type {
   AdRow,
+  AnyTable,
   DataRow,
   FlatTable,
   MultiIndexColumn,
@@ -1535,3 +1536,704 @@ export function buildMasterWorkbookSheets(
 
   return sheets;
 }
+
+export function tableToTSV(table: AnyTable): string {
+  if (!table || table.rows.length === 0) return '';
+  if (table.kind === 'multi') {
+    const header1 = ['', ...table.columns.map((c) => c.month)].join('\t');
+    const header2 = [table.indexName, ...table.columns.map((c) => c.metric)].join('\t');
+    const body = table.rows.map((r) => {
+      const cells = [
+        r.indexValue,
+        ...table.columns.map((c) => formatDashboardValue(r.values[c.key], c.metric)),
+      ];
+      return cells.join('\t');
+    });
+    return [header1, header2, ...body].join('\n');
+  }
+
+  const header = table.columns.join('\t');
+  const body = table.rows.map((r) =>
+    table.columns.map((c) => formatDashboardValue(r[c], c)).join('\t')
+  );
+  return [header, ...body].join('\n');
+}
+
+export interface TrendPoint {
+  label: string;
+  spends: number;
+  adSales: number;
+  overallSales: number;
+  adRoas: number;
+  acos: number;
+  tacos: number;
+  troas: number;
+  impressions: number;
+  orders: number;
+}
+
+export function createMonthlyTrendSeries(
+  adRows: AdRow[],
+  salesRows: SalesRow[]
+): TrendPoint[] {
+  const hasSales = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
+  const monthSet = new Set<string>(getCalendarMonthsAsc(adRows));
+  if (hasSales) {
+    salesRows.forEach((sr) => {
+      if (sr.Month && sr.Month.trim() !== '') monthSet.add(sr.Month.trim().toUpperCase());
+    });
+  }
+  const months = Array.from(monthSet).sort(
+    (a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)
+  );
+
+  return months.map((m) => {
+    const mAd = adRows.filter((r) => r.Month === m);
+    const spends = round2(mAd.reduce((s, r) => s + r._budget_consumed, 0));
+    const adSales = round2(mAd.reduce((s, r) => s + r._sales, 0));
+    const impressions = Math.round(mAd.reduce((s, r) => s + r._impressions, 0));
+    const orders = Math.round(mAd.reduce((s, r) => s + r._orders, 0));
+    const mSales = hasSales ? salesRows.filter((r) => r.Month === m) : [];
+    const overallSales = hasSales ? round2(mSales.reduce((s, r) => s + r._gross_amt, 0)) : 0;
+
+    return {
+      label: m.slice(0, 3),
+      spends,
+      adSales,
+      overallSales,
+      adRoas: spends > 0 ? round2(adSales / spends) : 0,
+      acos: adSales > 0 ? round2((spends / adSales) * 100) : 0,
+      tacos: overallSales > 0 ? round2((spends / overallSales) * 100) : 0,
+      troas: spends > 0 ? round2(overallSales / spends) : 0,
+      impressions,
+      orders,
+    };
+  });
+}
+
+export function createDailyTrendSeries(
+  adRows: AdRow[],
+  salesRows: SalesRow[],
+  selectedMonth: string
+): TrendPoint[] {
+  const hasSales = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
+  const mAd = adRows.filter((r) => r.Month === selectedMonth);
+  const mSales = hasSales ? salesRows.filter((r) => r.Month === selectedMonth) : [];
+
+  const points: TrendPoint[] = [];
+  for (let dayI = 1; dayI <= 31; dayI++) {
+    const dAd = mAd.filter((r) => r._date_dt && r._date_dt.getDate() === dayI);
+    const dSales = mSales.filter((r) => r.Day === dayI);
+    const spends = round2(dAd.reduce((s, r) => s + r._budget_consumed, 0));
+    const adSales = round2(dAd.reduce((s, r) => s + r._sales, 0));
+    const overallSales = round2(dSales.reduce((s, r) => s + r._gross_amt, 0));
+    const impressions = Math.round(dAd.reduce((s, r) => s + r._impressions, 0));
+    const orders = Math.round(dAd.reduce((s, r) => s + r._orders, 0));
+
+    if (spends === 0 && adSales === 0 && overallSales === 0 && impressions === 0) continue;
+
+    points.push({
+      label: `D${dayI}`,
+      spends,
+      adSales,
+      overallSales,
+      adRoas: spends > 0 ? round2(adSales / spends) : 0,
+      acos: adSales > 0 ? round2((spends / adSales) * 100) : 0,
+      tacos: overallSales > 0 ? round2((spends / overallSales) * 100) : 0,
+      troas: spends > 0 ? round2(overallSales / spends) : 0,
+      impressions,
+      orders,
+    });
+  }
+  return points;
+}
+
+export interface RankedEntityBar {
+  label: string;
+  spends: number;
+  sales: number;
+  roas: number;
+  acos: number;
+  orders: number;
+  impressions: number;
+}
+
+export function createTopEntitiesBarData(
+  adRows: AdRow[],
+  colName: string | null,
+  limit = 10
+): RankedEntityBar[] {
+  if (!colName || adRows.length === 0) return [];
+  if (!adRows.some((r) => Object.prototype.hasOwnProperty.call(r, colName))) return [];
+
+  const map = new Map<string, { spends: number; sales: number; orders: number; imp: number }>();
+  for (const r of adRows) {
+    const raw = r[colName];
+    if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+    const key = String(raw).trim();
+    if (!map.has(key)) map.set(key, { spends: 0, sales: 0, orders: 0, imp: 0 });
+    const g = map.get(key)!;
+    g.spends += r._budget_consumed;
+    g.sales += r._sales;
+    g.orders += r._orders;
+    g.imp += r._impressions;
+  }
+
+  return Array.from(map.entries())
+    .map(([label, g]) => {
+      const spends = round2(g.spends);
+      const sales = round2(g.sales);
+      return {
+        label,
+        spends,
+        sales,
+        roas: spends > 0 ? round2(sales / spends) : 0,
+        acos: sales > 0 ? round2((spends / sales) * 100) : 0,
+        orders: Math.round(g.orders),
+        impressions: Math.round(g.imp),
+      };
+    })
+    .filter((x) => x.spends > 0 || x.sales > 0)
+    .sort((a, b) => b.spends - a.spends)
+    .slice(0, limit);
+}
+
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+export function createDayOfWeekAnalysisTable(
+  adRows: AdRow[],
+  salesRows: SalesRow[],
+  selectedMonth: string
+): { table: FlatTable; chartPoints: TrendPoint[] } {
+  const fAd =
+    selectedMonth === 'All Months' ? adRows : adRows.filter((r) => r.Month === selectedMonth);
+  const hasSales = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
+  const fSales = hasSales
+    ? selectedMonth === 'All Months'
+      ? salesRows
+      : salesRows.filter((r) => r.Month === selectedMonth)
+    : [];
+
+  const getWeekdayIdx = (dt: Date) => (dt.getDay() + 6) % 7; // 0=Mon .. 6=Sun
+
+  const columns = hasSales
+    ? [
+        'Day of Week',
+        'Impressions',
+        'CPM',
+        'ATC',
+        'Spends',
+        'Ad Sales',
+        'Overall Sales',
+        'Ad ROAS',
+        'TROAS',
+        'Ad Orders',
+        'Overall Orders',
+        'TACOS',
+        'ACOS',
+      ]
+    : ['Day of Week', 'Impressions', 'CPM', 'ATC', 'Spends', 'Ad Sales', 'Ad ROAS', 'Ad Orders', 'ACOS'];
+
+  const rows: DataRow[] = [];
+  const chartPoints: TrendPoint[] = [];
+
+  for (let i = 0; i < 7; i++) {
+    const dayAd = fAd.filter((r) => r._date_dt && getWeekdayIdx(r._date_dt) === i);
+    const imp = Math.round(dayAd.reduce((s, r) => s + r._impressions, 0));
+    const atc = Math.round(dayAd.reduce((s, r) => s + r._atc, 0));
+    const ords = Math.round(dayAd.reduce((s, r) => s + r._orders, 0));
+    const spends = round2(dayAd.reduce((s, r) => s + r._budget_consumed, 0));
+    const adSales = round2(dayAd.reduce((s, r) => s + r._sales, 0));
+    const cpm = imp > 0 ? round2((spends / imp) * 1000) : 0;
+    const roas = spends > 0 ? round2(adSales / spends) : 0;
+    const acos = adSales > 0 ? round2((spends / adSales) * 100) : 0;
+
+    const row: DataRow = {
+      'Day of Week': WEEKDAY_NAMES[i],
+      Impressions: imp,
+      CPM: cpm,
+      ATC: atc,
+      Spends: spends,
+      'Ad Sales': adSales,
+    };
+
+    let ovSales = 0;
+    let tacos = 0;
+    let troas = 0;
+    if (hasSales) {
+      const daySales = fSales.filter((r) => r._sales_dt && getWeekdayIdx(r._sales_dt) === i);
+      ovSales = round2(daySales.reduce((s, r) => s + r._gross_amt, 0));
+      const ovOrds = countOrders(daySales);
+      tacos = ovSales > 0 ? round2((spends / ovSales) * 100) : 0;
+      troas = spends > 0 ? round2(ovSales / spends) : 0;
+
+      row['Overall Sales'] = ovSales;
+      row['Ad ROAS'] = roas;
+      row.TROAS = troas;
+      row['Ad Orders'] = ords;
+      row['Overall Orders'] = ovOrds;
+      row.TACOS = `${tacos.toFixed(2)}%`;
+    } else {
+      row['Ad ROAS'] = roas;
+      row['Ad Orders'] = ords;
+    }
+    row.ACOS = `${acos.toFixed(2)}%`;
+    rows.push(row);
+
+    chartPoints.push({
+      label: WEEKDAY_NAMES[i].slice(0, 3),
+      spends,
+      adSales,
+      overallSales: ovSales,
+      adRoas: roas,
+      acos,
+      tacos,
+      troas,
+      impressions: imp,
+      orders: ords,
+    });
+  }
+
+  const totImp = rows.reduce((s, r) => s + Number(r.Impressions), 0);
+  const totAtc = rows.reduce((s, r) => s + Number(r.ATC), 0);
+  const totSpends = round2(rows.reduce((s, r) => s + Number(r.Spends), 0));
+  const totAdSales = round2(rows.reduce((s, r) => s + Number(r['Ad Sales']), 0));
+  const totAdOrders = rows.reduce((s, r) => s + Number(r['Ad Orders']), 0);
+
+  const totalRow: DataRow = {
+    'Day of Week': 'Grand Total',
+    Impressions: totImp,
+    CPM: totImp > 0 ? round2((totSpends / totImp) * 1000) : 0,
+    ATC: totAtc,
+    Spends: totSpends,
+    'Ad Sales': totAdSales,
+  };
+  if (hasSales) {
+    const totOvSales = round2(rows.reduce((s, r) => s + Number(r['Overall Sales']), 0));
+    const totOvOrders = rows.reduce((s, r) => s + Number(r['Overall Orders']), 0);
+    totalRow['Overall Sales'] = totOvSales;
+    totalRow['Ad ROAS'] = totSpends > 0 ? round2(totAdSales / totSpends) : 0;
+    totalRow.TROAS = totSpends > 0 ? round2(totOvSales / totSpends) : 0;
+    totalRow['Ad Orders'] = totAdOrders;
+    totalRow['Overall Orders'] = totOvOrders;
+    totalRow.TACOS = `${(totOvSales > 0 ? round2((totSpends / totOvSales) * 100) : 0).toFixed(2)}%`;
+  } else {
+    totalRow['Ad ROAS'] = totSpends > 0 ? round2(totAdSales / totSpends) : 0;
+    totalRow['Ad Orders'] = totAdOrders;
+  }
+  totalRow.ACOS = `${(totAdSales > 0 ? round2((totSpends / totAdSales) * 100) : 0).toFixed(2)}%`;
+  rows.push(totalRow);
+
+  return { table: { kind: 'flat', columns, rows }, chartPoints };
+}
+
+export function createSkuPerformanceTable(
+  salesRows: SalesRow[],
+  salesColumns: string[],
+  selectedMonth: string,
+  searchQuery = ''
+): FlatTable {
+  if (salesRows.length === 0) return { kind: 'flat', columns: [], rows: [] };
+  const filtered =
+    selectedMonth === 'All Months'
+      ? salesRows
+      : salesRows.filter((r) => r.Month === selectedMonth);
+  if (filtered.length === 0) return { kind: 'flat', columns: [], rows: [] };
+
+  const prodCol =
+    ['Product Name', 'Item Name', 'Product', 'item_name'].find((c) => salesColumns.includes(c)) ??
+    null;
+  const itemIdCol =
+    ['Item Id', 'Item ID', 'item_id', 'SKU ID', 'Product ID'].find((c) =>
+      salesColumns.includes(c)
+    ) ?? null;
+  const orderCol =
+    ['Order Id', 'Order ID', 'OrderId', 'order_id'].find((c) => salesColumns.includes(c)) ?? null;
+  const mrpCol = ['MRP (Rs)', 'MRP', 'mrp'].find((c) => salesColumns.includes(c)) ?? null;
+
+  if (!prodCol) return { kind: 'flat', columns: [], rows: [] };
+
+  const q = searchQuery.trim().toLowerCase();
+  const bySku = new Map<
+    string,
+    {
+      product: string;
+      itemId: string;
+      mrp: string;
+      ordersSet: Set<string>;
+      count: number;
+      units: number;
+      sales: number;
+    }
+  >();
+
+  let totalGrossSales = 0;
+  for (const r of filtered) {
+    const product =
+      r[prodCol] != null && String(r[prodCol]).trim() !== '' ? String(r[prodCol]).trim() : 'Unknown';
+    const itemId =
+      itemIdCol && r[itemIdCol] != null && String(r[itemIdCol]).trim() !== ''
+        ? String(r[itemIdCol]).trim()
+        : '—';
+    if (q && !product.toLowerCase().includes(q) && !itemId.toLowerCase().includes(q)) continue;
+
+    let mrpLabel = 'N/A';
+    if (mrpCol && r[mrpCol] != null && r[mrpCol] !== '') {
+      const mNum = Number(r[mrpCol]);
+      mrpLabel = Number.isFinite(mNum) ? formatMrpLabel(mNum) : String(r[mrpCol]);
+    }
+    const key = `${product}|||${itemId}|||${mrpLabel}`;
+    if (!bySku.has(key)) {
+      bySku.set(key, {
+        product,
+        itemId,
+        mrp: mrpLabel,
+        ordersSet: new Set(),
+        count: 0,
+        units: 0,
+        sales: 0,
+      });
+    }
+    const g = bySku.get(key)!;
+    if (orderCol && r[orderCol] != null && String(r[orderCol]).trim() !== '') {
+      g.ordersSet.add(String(r[orderCol]));
+    }
+    g.count += 1;
+    g.units += r._qty;
+    g.sales += r._gross_amt;
+    totalGrossSales += r._gross_amt;
+  }
+
+  const rows: DataRow[] = Array.from(bySku.values())
+    .map((g) => {
+      const orders = orderCol ? g.ordersSet.size : g.count;
+      const sales = round2(g.sales);
+      return {
+        'PRODUCT NAME': g.product,
+        'ITEM ID': g.itemId,
+        MRP: g.mrp,
+        ORDERS: orders,
+        'UNITS SOLD': Math.round(g.units),
+        'GROSS SALES (₹)': sales,
+        'AOV (₹)': orders > 0 ? round2(sales / orders) : 0,
+        'SHARE %': totalGrossSales > 0 ? round2((sales / totalGrossSales) * 100) : 0,
+      };
+    })
+    .sort((a, b) => Number(b['GROSS SALES (₹)']) - Number(a['GROSS SALES (₹)']));
+
+  if (rows.length > 0) {
+    const totOrders = rows.reduce((s, r) => s + Number(r.ORDERS), 0);
+    const totUnits = rows.reduce((s, r) => s + Number(r['UNITS SOLD']), 0);
+    const totSales = round2(rows.reduce((s, r) => s + Number(r['GROSS SALES (₹)']), 0));
+    rows.push({
+      'PRODUCT NAME': 'Grand Total',
+      'ITEM ID': `${rows.length} SKUs`,
+      MRP: '—',
+      ORDERS: totOrders,
+      'UNITS SOLD': totUnits,
+      'GROSS SALES (₹)': totSales,
+      'AOV (₹)': totOrders > 0 ? round2(totSales / totOrders) : 0,
+      'SHARE %': round2(rows.reduce((s, r) => s + Number(r['SHARE %']), 0)),
+    });
+  }
+
+  return {
+    kind: 'flat',
+    columns: ['PRODUCT NAME', 'ITEM ID', 'MRP', 'ORDERS', 'UNITS SOLD', 'GROSS SALES (₹)', 'AOV (₹)', 'SHARE %'],
+    rows,
+  };
+}
+
+export function createCategoryPerformanceTables(
+  adRows: AdRow[],
+  adColumns: string[],
+  salesRows: SalesRow[],
+  salesColumns: string[],
+  selectedMonth: string
+): { adCategoryTable: FlatTable; salesCategoryTable: FlatTable } {
+  const fAd =
+    selectedMonth === 'All Months' ? adRows : adRows.filter((r) => r.Month === selectedMonth);
+  const fSales =
+    selectedMonth === 'All Months' ? salesRows : salesRows.filter((r) => r.Month === selectedMonth);
+
+  // Ad Category + Sub Category table
+  const adCatCol = ['Category', 'category'].find((c) => adColumns.includes(c)) ?? null;
+  const adSubCol = ['Sub Category', 'Subcategory'].find((c) => adColumns.includes(c)) ?? null;
+  let adCategoryTable: FlatTable = { kind: 'flat', columns: [], rows: [] };
+
+  if (adCatCol) {
+    const catMap = new Map<
+      string,
+      { cat: string; sub: string; imp: number; atc: number; orders: number; spends: number; sales: number }
+    >();
+    for (const r of fAd) {
+      const cat =
+        r[adCatCol] != null && String(r[adCatCol]).trim() !== ''
+          ? String(r[adCatCol]).trim()
+          : 'Unspecified';
+      const sub =
+        adSubCol && r[adSubCol] != null && String(r[adSubCol]).trim() !== ''
+          ? String(r[adSubCol]).trim()
+          : '—';
+      const k = `${cat}|||${sub}`;
+      if (!catMap.has(k)) {
+        catMap.set(k, { cat, sub, imp: 0, atc: 0, orders: 0, spends: 0, sales: 0 });
+      }
+      const g = catMap.get(k)!;
+      g.imp += r._impressions;
+      g.atc += r._atc;
+      g.orders += r._orders;
+      g.spends += r._budget_consumed;
+      g.sales += r._sales;
+    }
+
+    const rows: DataRow[] = Array.from(catMap.values())
+      .map((g) => {
+        const spends = round2(g.spends);
+        const sales = round2(g.sales);
+        return {
+          CATEGORY: g.cat,
+          'SUB CATEGORY': g.sub,
+          Impressions: Math.round(g.imp),
+          CPM: g.imp > 0 ? round2((spends / g.imp) * 1000) : 0,
+          ATC: Math.round(g.atc),
+          Spends: spends,
+          'Ad Sales': sales,
+          'Ad ROAS': spends > 0 ? round2(sales / spends) : 0,
+          'Ad Orders': Math.round(g.orders),
+          ACOS: `${(sales > 0 ? round2((spends / sales) * 100) : 0).toFixed(2)}%`,
+        };
+      })
+      .sort((a, b) => Number(b.Spends) - Number(a.Spends));
+
+    if (rows.length > 0) {
+      const totImp = rows.reduce((s, r) => s + Number(r.Impressions), 0);
+      const totAtc = rows.reduce((s, r) => s + Number(r.ATC), 0);
+      const totSpends = round2(rows.reduce((s, r) => s + Number(r.Spends), 0));
+      const totSales = round2(rows.reduce((s, r) => s + Number(r['Ad Sales']), 0));
+      const totOrders = rows.reduce((s, r) => s + Number(r['Ad Orders']), 0);
+      rows.push({
+        CATEGORY: 'Grand Total',
+        'SUB CATEGORY': '—',
+        Impressions: totImp,
+        CPM: totImp > 0 ? round2((totSpends / totImp) * 1000) : 0,
+        ATC: totAtc,
+        Spends: totSpends,
+        'Ad Sales': totSales,
+        'Ad ROAS': totSpends > 0 ? round2(totSales / totSpends) : 0,
+        'Ad Orders': totOrders,
+        ACOS: `${(totSales > 0 ? round2((totSpends / totSales) * 100) : 0).toFixed(2)}%`,
+      });
+    }
+
+    adCategoryTable = {
+      kind: 'flat',
+      columns: [
+        'CATEGORY',
+        'SUB CATEGORY',
+        'Impressions',
+        'CPM',
+        'ATC',
+        'Spends',
+        'Ad Sales',
+        'Ad ROAS',
+        'Ad Orders',
+        'ACOS',
+      ],
+      rows,
+    };
+  }
+
+  // Sales Category table
+  const salesCatCol =
+    ['category', 'Category', 'Business Category'].find((c) => salesColumns.includes(c)) ?? null;
+  const orderCol =
+    ['Order Id', 'Order ID', 'OrderId', 'order_id'].find((c) => salesColumns.includes(c)) ?? null;
+  let salesCategoryTable: FlatTable = { kind: 'flat', columns: [], rows: [] };
+
+  if (salesCatCol && fSales.length > 0) {
+    const sMap = new Map<string, { ordersSet: Set<string>; count: number; units: number; sales: number }>();
+    let totalSales = 0;
+    for (const r of fSales) {
+      const cat =
+        r[salesCatCol] != null && String(r[salesCatCol]).trim() !== ''
+          ? String(r[salesCatCol]).trim()
+          : 'Unspecified';
+      if (!sMap.has(cat)) sMap.set(cat, { ordersSet: new Set(), count: 0, units: 0, sales: 0 });
+      const g = sMap.get(cat)!;
+      if (orderCol && r[orderCol] != null && String(r[orderCol]).trim() !== '') {
+        g.ordersSet.add(String(r[orderCol]));
+      }
+      g.count += 1;
+      g.units += r._qty;
+      g.sales += r._gross_amt;
+      totalSales += r._gross_amt;
+    }
+
+    const sRows: DataRow[] = Array.from(sMap.entries())
+      .map(([cat, g]) => {
+        const orders = orderCol ? g.ordersSet.size : g.count;
+        const sales = round2(g.sales);
+        return {
+          CATEGORY: cat,
+          ORDERS: orders,
+          'UNITS SOLD': Math.round(g.units),
+          'GROSS SALES (₹)': sales,
+          'AOV (₹)': orders > 0 ? round2(sales / orders) : 0,
+          'SHARE %': totalSales > 0 ? round2((sales / totalSales) * 100) : 0,
+        };
+      })
+      .sort((a, b) => Number(b['GROSS SALES (₹)']) - Number(a['GROSS SALES (₹)']));
+
+    if (sRows.length > 0) {
+      const totOrds = sRows.reduce((s, r) => s + Number(r.ORDERS), 0);
+      const totUnits = sRows.reduce((s, r) => s + Number(r['UNITS SOLD']), 0);
+      const totGross = round2(sRows.reduce((s, r) => s + Number(r['GROSS SALES (₹)']), 0));
+      sRows.push({
+        CATEGORY: 'Grand Total',
+        ORDERS: totOrds,
+        'UNITS SOLD': totUnits,
+        'GROSS SALES (₹)': totGross,
+        'AOV (₹)': totOrds > 0 ? round2(totGross / totOrds) : 0,
+        'SHARE %': round2(sRows.reduce((s, r) => s + Number(r['SHARE %']), 0)),
+      });
+    }
+
+    salesCategoryTable = {
+      kind: 'flat',
+      columns: ['CATEGORY', 'ORDERS', 'UNITS SOLD', 'GROSS SALES (₹)', 'AOV (₹)', 'SHARE %'],
+      rows: sRows,
+    };
+  }
+
+  return { adCategoryTable, salesCategoryTable };
+}
+
+export function createEfficiencyDiagnosticsTables(
+  adRows: AdRow[],
+  adColumns: string[],
+  selectedMonth: string
+): {
+  wasteTable: FlatTable;
+  winnersTable: FlatTable;
+  totalWastedSpend: number;
+  wasteRatioPct: number;
+} {
+  const fAd =
+    selectedMonth === 'All Months' ? adRows : adRows.filter((r) => r.Month === selectedMonth);
+  const kwCol = ['Search Term', 'Keyword', 'Targeting Value'].find((c) => adColumns.includes(c)) ?? null;
+  const campCol =
+    ['Campaign Name', 'Campaign', 'CampaignId', 'Campaign ID'].find((c) =>
+      adColumns.includes(c)
+    ) ?? null;
+
+  const targetEntityCol = kwCol || campCol;
+  if (!targetEntityCol || fAd.length === 0) {
+    return {
+      wasteTable: { kind: 'flat', columns: [], rows: [] },
+      winnersTable: { kind: 'flat', columns: [], rows: [] },
+      totalWastedSpend: 0,
+      wasteRatioPct: 0,
+    };
+  }
+
+  const map = new Map<
+    string,
+    { adType: string; imp: number; atc: number; spends: number; sales: number; orders: number }
+  >();
+  let totalSpendAll = 0;
+
+  for (const r of fAd) {
+    totalSpendAll += r._budget_consumed;
+    const raw = r[targetEntityCol];
+    if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+    const key = String(raw).trim();
+    if (!map.has(key)) {
+      map.set(key, {
+        adType: r['Ad Type Combined'] || 'Other',
+        imp: 0,
+        atc: 0,
+        spends: 0,
+        sales: 0,
+        orders: 0,
+      });
+    }
+    const g = map.get(key)!;
+    g.imp += r._impressions;
+    g.atc += r._atc;
+    g.spends += r._budget_consumed;
+    g.sales += r._sales;
+    g.orders += r._orders;
+  }
+
+  const entityHeader = kwCol ? 'KEYWORD / TARGET' : 'CAMPAIGN';
+  const wasteRows: DataRow[] = [];
+  const winnerRows: DataRow[] = [];
+  let totalWastedSpend = 0;
+
+  for (const [entity, g] of map.entries()) {
+    const spends = round2(g.spends);
+    const sales = round2(g.sales);
+    if (spends > 0 && sales === 0) {
+      totalWastedSpend += spends;
+      wasteRows.push({
+        [entityHeader]: entity,
+        'AD TYPE': g.adType,
+        Impressions: Math.round(g.imp),
+        CPM: g.imp > 0 ? round2((spends / g.imp) * 1000) : 0,
+        ATC: Math.round(g.atc),
+        Spends: spends,
+        'Ad Sales': 0,
+      });
+    } else if (spends > 0 && sales > 0) {
+      const roas = round2(sales / spends);
+      const acos = round2((spends / sales) * 100);
+      winnerRows.push({
+        [entityHeader]: entity,
+        'AD TYPE': g.adType,
+        Impressions: Math.round(g.imp),
+        Spends: spends,
+        'Ad Sales': sales,
+        'Ad ROAS': roas,
+        'Ad Orders': Math.round(g.orders),
+        ACOS: `${acos.toFixed(2)}%`,
+      });
+    }
+  }
+
+  wasteRows.sort((a, b) => Number(b.Spends) - Number(a.Spends));
+  winnerRows.sort((a, b) => Number(b['Ad ROAS']) - Number(a['Ad ROAS']));
+
+  const totalWastedRounded = round2(totalWastedSpend);
+  const wasteRatioPct = totalSpendAll > 0 ? round2((totalWastedRounded / totalSpendAll) * 100) : 0;
+
+  if (wasteRows.length > 0) {
+    const totImp = wasteRows.reduce((s, r) => s + Number(r.Impressions), 0);
+    const totAtc = wasteRows.reduce((s, r) => s + Number(r.ATC), 0);
+    wasteRows.push({
+      [entityHeader]: `Grand Total (${wasteRows.length} items)`,
+      'AD TYPE': '—',
+      Impressions: totImp,
+      CPM: totImp > 0 ? round2((totalWastedRounded / totImp) * 1000) : 0,
+      ATC: totAtc,
+      Spends: totalWastedRounded,
+      'Ad Sales': 0,
+    });
+  }
+
+  return {
+    wasteTable: {
+      kind: 'flat',
+      columns: [entityHeader, 'AD TYPE', 'Impressions', 'CPM', 'ATC', 'Spends', 'Ad Sales'],
+      rows: wasteRows,
+    },
+    winnersTable: {
+      kind: 'flat',
+      columns: [entityHeader, 'AD TYPE', 'Impressions', 'Spends', 'Ad Sales', 'Ad ROAS', 'Ad Orders', 'ACOS'],
+      rows: winnerRows.slice(0, 50),
+    },
+    totalWastedSpend: totalWastedRounded,
+    wasteRatioPct,
+  };
+}
+

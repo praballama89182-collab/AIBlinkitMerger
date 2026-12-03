@@ -73,7 +73,10 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
   const hovered = hoveredIdx !== null ? slices[hoveredIdx] : null;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-4 relative flex flex-col">
+    <div
+      className="bg-white border border-slate-200 rounded-xl p-4 relative flex flex-col selectable-text"
+      style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+    >
       <div className="text-sm font-semibold text-slate-900 mb-3 text-left">{title}</div>
 
       <div
@@ -91,6 +94,7 @@ export const PieChartCard: React.FC<PieChartCardProps> = ({
               width: '100%',
               height: showOutsideLabels ? '290px' : '240px',
               overflow: 'visible',
+              fontFamily: 'Arial, Helvetica, sans-serif',
             }}
           >
             {slices.map((s) => {

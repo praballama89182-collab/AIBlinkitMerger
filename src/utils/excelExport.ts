@@ -9,8 +9,27 @@ const MONEY_COLS = new Set([
   'TOTAL SALES',
   'OVERALL SALES',
   'OV SALES',
+  'GROSS SALES (₹)',
+  'SALES (₹)',
+  'ESTIMATED BUDGET CONSUMED',
+  'DIRECT SALES',
+  'INDIRECT SALES',
+  'GROSS_SALES',
+  'TOTAL_AD_SALES',
 ]);
-const PCT_COLS = new Set(['ACOS', 'TACOS', 'T-ACOS']);
+
+const DECIMAL_COLS = new Set([
+  'CPM',
+  'ROAS',
+  'AD ROAS',
+  'TROAS',
+  'AOV',
+  'AOV (₹)',
+  'DIRECT ROAS',
+  'TOTAL ROAS',
+]);
+
+const PCT_COLS = new Set(['ACOS', 'TACOS', 'T-ACOS', 'SHARE %']);
 
 function argb(hex: string): string {
   return `FF${hex.replace('#', '').toUpperCase()}`;
@@ -24,7 +43,7 @@ function makeFill(hex: string): ExcelJS.Fill {
   };
 }
 
-function makeBorder(hex = 'D3D3D3'): Partial<ExcelJS.Borders> {
+function makeBorder(hex = 'CBD5E1'): Partial<ExcelJS.Borders> {
   const side: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: argb(hex) } };
   return { top: side, left: side, bottom: side, right: side };
 }
@@ -38,7 +57,7 @@ function writeCellValue(
 ) {
   cell.font = font;
   if (fill) cell.fill = fill;
-  const colU = String(colName).toUpperCase();
+  const colU = String(colName).toUpperCase().trim();
 
   if (val === null || val === undefined || (typeof val === 'number' && Number.isNaN(val))) {
     cell.value = null;
@@ -52,6 +71,9 @@ function writeCellValue(
     } else if (MONEY_COLS.has(colU)) {
       cell.value = Math.round(val);
       cell.numFmt = '#,##0';
+    } else if (DECIMAL_COLS.has(colU)) {
+      cell.value = Math.round(val * 100) / 100;
+      cell.numFmt = '#,##0.00';
     } else {
       cell.value = Math.round(val * 100) / 100;
       cell.numFmt = Number.isInteger(val) ? '#,##0' : '#,##0.00';
@@ -69,60 +91,85 @@ function writeCellValue(
   }
 }
 
+function autoFitColumns(ws: ExcelJS.Worksheet, minWidth = 11, maxWidth = 36) {
+  ws.columns.forEach((col) => {
+    let maxLen = minWidth;
+    col.eachCell?.({ includeEmpty: true }, (cell) => {
+      const len = String(cell.value ?? '').length;
+      if (len + 2 > maxLen) maxLen = len + 2;
+    });
+    col.width = Math.min(Math.max(maxLen, minWidth), maxWidth);
+  });
+}
+
 export async function styleAndExportPivot(
   table: AnyTable,
   sheetName = 'Comparison'
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(sheetName.slice(0, 31));
+  const ws = wb.addWorksheet(sheetName.slice(0, 31), {
+    properties: { tabColor: { argb: argb('0C831F') } },
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
 
-  const headerPrimaryFill = makeFill('33546D');
-  const headerSecondaryFill = makeFill('6B8FA3');
-  const headerFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+  const headerPrimaryFill = makeFill('18181B');
+  const headerSecondaryFill = makeFill('3F3F46');
+  const headerFontPrimary: Partial<ExcelJS.Font> = {
+    name: 'Arial',
+    size: 10,
+    bold: true,
+    color: { argb: argb('F8CB46') },
+  };
+  const headerFontSecondary: Partial<ExcelJS.Font> = {
+    name: 'Arial',
     size: 10,
     bold: true,
     color: { argb: argb('FFFFFF') },
   };
-  const indexFill = makeFill('F1F5F9');
+  const indexFill = makeFill('FAFAF7');
   const indexFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('33546D') },
+    color: { argb: argb('18181B') },
   };
-  const totalFill = makeFill('E2E8F0');
+  const totalFill = makeFill('F5F3EA');
   const totalFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('000000') },
+    color: { argb: argb('18181B') },
   };
-  const regionFill = makeFill('EBF5FF');
+  const regionFill = makeFill('ECFDF3');
   const regionFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('1E3A5F') },
+    color: { argb: argb('14532D') },
   };
-  const cityFill = makeFill('F0F7FF');
+  const cityFill = makeFill('FEF9E7');
   const cityFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('2B4C7E') },
+    color: { argb: argb('713F12') },
   };
   const dataFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
-    color: { argb: argb('000000') },
+    color: { argb: argb('18181B') },
   };
   const alignCenter: Partial<ExcelJS.Alignment> = {
     horizontal: 'center',
     vertical: 'middle',
     wrapText: false,
   };
-  const border = makeBorder('D3D3D3');
+  const alignLeft: Partial<ExcelJS.Alignment> = {
+    horizontal: 'left',
+    vertical: 'middle',
+    wrapText: false,
+  };
+  const border = makeBorder('CBD5E1');
 
   if (table.kind === 'multi') {
     const a1 = ws.getCell(1, 1);
@@ -139,7 +186,7 @@ export async function styleAndExportPivot(
       const cell = ws.getCell(1, currentCol);
       cell.value = month;
       cell.fill = headerPrimaryFill;
-      cell.font = headerFont;
+      cell.font = headerFontPrimary;
       cell.alignment = alignCenter;
       for (let c = currentCol; c < currentCol + subCount; c++) {
         ws.getCell(1, c).border = border;
@@ -151,15 +198,15 @@ export async function styleAndExportPivot(
     const a2 = ws.getCell(2, 1);
     a2.value = table.indexName;
     a2.fill = headerSecondaryFill;
-    a2.font = headerFont;
-    a2.alignment = alignCenter;
+    a2.font = headerFontSecondary;
+    a2.alignment = alignLeft;
     a2.border = border;
 
     table.columns.forEach((col, idx) => {
       const cell = ws.getCell(2, idx + 2);
       cell.value = col.metric;
       cell.fill = headerSecondaryFill;
-      cell.font = headerFont;
+      cell.font = headerFontSecondary;
       cell.alignment = alignCenter;
       cell.border = border;
     });
@@ -174,7 +221,7 @@ export async function styleAndExportPivot(
       idxCell.value = row.indexValue;
       idxCell.fill = isTotal ? totalFill : indexFill;
       idxCell.font = isTotal ? totalFont : indexFont;
-      idxCell.alignment = alignCenter;
+      idxCell.alignment = alignLeft;
       idxCell.border = border;
 
       table.columns.forEach((col, cOffset) => {
@@ -190,13 +237,15 @@ export async function styleAndExportPivot(
         );
       });
     });
+
+    ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 2 }];
   } else {
     table.columns.forEach((colName, cIdx) => {
       const cell = ws.getCell(1, cIdx + 1);
       cell.value = colName;
       cell.fill = headerPrimaryFill;
-      cell.font = headerFont;
-      cell.alignment = alignCenter;
+      cell.font = headerFontPrimary;
+      cell.alignment = cIdx === 0 ? alignLeft : alignCenter;
       cell.border = border;
     });
 
@@ -207,13 +256,14 @@ export async function styleAndExportPivot(
       const isGrandTotal =
         firstLow === 'grand total' ||
         firstLow === 'aggregate / average' ||
+        firstLow.startsWith('grand total') ||
         firstLow.startsWith('aggregate');
       const isRegion = firstVal.startsWith('📍');
       const isCity = firstVal.startsWith('🏙️') || firstVal.trimStart().startsWith('🏙️');
 
       table.columns.forEach((colName, cOffset) => {
         const valCell = ws.getCell(rIdx, cOffset + 1);
-        valCell.alignment = alignCenter;
+        valCell.alignment = cOffset === 0 ? alignLeft : alignCenter;
         valCell.border = border;
 
         let font = dataFont;
@@ -231,17 +281,11 @@ export async function styleAndExportPivot(
         writeCellValue(valCell, row[colName], colName, font, fill);
       });
     });
+
+    ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
   }
 
-  ws.columns.forEach((col) => {
-    let maxLen = 10;
-    col.eachCell?.({ includeEmpty: true }, (cell) => {
-      const len = String(cell.value ?? '').length;
-      if (len + 1 > maxLen) maxLen = len + 1;
-    });
-    col.width = Math.max(maxLen, 10);
-  });
-
+  autoFitColumns(ws, 11, 38);
   const buffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(buffer);
 }
@@ -250,32 +294,38 @@ export async function exportCompactMomWorkbook(
   pivotDict: Record<string, AnyTable | null | undefined>
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
-  const headerPrimaryFill = makeFill('33546D');
-  const headerSecondaryFill = makeFill('6B8FA3');
-  const headerFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+  const headerPrimaryFill = makeFill('18181B');
+  const headerSecondaryFill = makeFill('3F3F46');
+  const headerFontPrimary: Partial<ExcelJS.Font> = {
+    name: 'Arial',
+    size: 10,
+    bold: true,
+    color: { argb: argb('F8CB46') },
+  };
+  const headerFontSecondary: Partial<ExcelJS.Font> = {
+    name: 'Arial',
     size: 10,
     bold: true,
     color: { argb: argb('FFFFFF') },
   };
-  const indexFill = makeFill('F1F5F9');
+  const indexFill = makeFill('FAFAF7');
   const indexFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('33546D') },
+    color: { argb: argb('18181B') },
   };
-  const totalFill = makeFill('E2E8F0');
+  const totalFill = makeFill('F5F3EA');
   const totalFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
     bold: true,
-    color: { argb: argb('000000') },
+    color: { argb: argb('18181B') },
   };
   const dataFont: Partial<ExcelJS.Font> = {
-    name: 'Calibri',
+    name: 'Arial',
     size: 10,
-    color: { argb: argb('000000') },
+    color: { argb: argb('18181B') },
   };
   const alignLeft: Partial<ExcelJS.Alignment> = {
     horizontal: 'left',
@@ -292,12 +342,12 @@ export async function exportCompactMomWorkbook(
     vertical: 'middle',
     wrapText: false,
   };
-  const border = makeBorder('D9E2EC');
+  const border = makeBorder('CBD5E1');
 
   for (const [sheetName, table] of Object.entries(pivotDict)) {
     if (!table || table.rows.length === 0) continue;
     const ws = wb.addWorksheet(sheetName.slice(0, 31), {
-      properties: { tabColor: { argb: argb('33546D') } },
+      properties: { tabColor: { argb: argb('0C831F') } },
       pageSetup: {
         orientation: 'landscape',
         fitToPage: true,
@@ -326,7 +376,7 @@ export async function exportCompactMomWorkbook(
         const cell = ws.getCell(1, currentCol);
         cell.value = month;
         cell.fill = headerPrimaryFill;
-        cell.font = headerFont;
+        cell.font = headerFontPrimary;
         cell.alignment = alignCenter;
         for (let c = currentCol; c < currentCol + subCount; c++) {
           ws.getCell(1, c).border = border;
@@ -338,7 +388,7 @@ export async function exportCompactMomWorkbook(
       const a2 = ws.getCell(2, 1);
       a2.value = table.indexName;
       a2.fill = headerSecondaryFill;
-      a2.font = headerFont;
+      a2.font = headerFontSecondary;
       a2.alignment = alignLeft;
       a2.border = border;
 
@@ -346,7 +396,7 @@ export async function exportCompactMomWorkbook(
         const cell = ws.getCell(2, idx + 2);
         cell.value = col.metric;
         cell.fill = headerSecondaryFill;
-        cell.font = headerFont;
+        cell.font = headerFontSecondary;
         cell.alignment = alignCenter;
         cell.border = border;
       });
@@ -383,7 +433,7 @@ export async function exportCompactMomWorkbook(
         const cell = ws.getCell(1, cIdx + 1);
         cell.value = colName;
         cell.fill = headerPrimaryFill;
-        cell.font = headerFont;
+        cell.font = headerFontPrimary;
         cell.alignment = cIdx === 0 ? alignLeft : alignCenter;
         cell.border = border;
       });
@@ -394,6 +444,7 @@ export async function exportCompactMomWorkbook(
         const firstLow = firstVal.toLowerCase();
         const isTotal =
           ['grand total', 'aggregate / average'].includes(firstLow) ||
+          firstLow.startsWith('grand total') ||
           firstLow.startsWith('aggregate');
 
         table.columns.forEach((colName, cOffset) => {
@@ -420,10 +471,10 @@ export async function exportCompactMomWorkbook(
         if (len > maxLen) maxLen = len;
       });
       if (idx === 0) {
-        const normal = Math.min(Math.max(maxLen + 1, 12), 30);
-        col.width = isKeyword ? Math.max(12, Math.round(normal * 0.5 * 10) / 10) : normal;
+        const normal = Math.min(Math.max(maxLen + 2, 12), 32);
+        col.width = isKeyword ? Math.max(14, Math.round(normal * 0.6 * 10) / 10) : normal;
       } else {
-        col.width = Math.min(Math.max(maxLen + 1, 10), 16);
+        col.width = Math.min(Math.max(maxLen + 2, 11), 18);
       }
     });
   }
@@ -437,19 +488,72 @@ export async function exportCompactMomWorkbook(
   return new Uint8Array(buffer);
 }
 
+function populateStyledRawWorksheet(
+  ws: ExcelJS.Worksheet,
+  columns: string[],
+  rows: DataRow[]
+) {
+  const headerFill = makeFill('18181B');
+  const headerFont: Partial<ExcelJS.Font> = {
+    name: 'Arial',
+    size: 10,
+    bold: true,
+    color: { argb: argb('F8CB46') },
+  };
+  const stripeFill = makeFill('FAFAF7');
+  const dataFont: Partial<ExcelJS.Font> = {
+    name: 'Arial',
+    size: 10,
+    color: { argb: argb('18181B') },
+  };
+  const border = makeBorder('CBD5E1');
+
+  if (columns.length === 0) return;
+
+  columns.forEach((colName, cIdx) => {
+    const cell = ws.getCell(1, cIdx + 1);
+    cell.value = colName;
+    cell.fill = headerFill;
+    cell.font = headerFont;
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.border = border;
+  });
+
+  rows.forEach((row, rOffset) => {
+    const rIdx = 2 + rOffset;
+    const isStriped = rOffset % 2 === 1;
+    columns.forEach((colName, cOffset) => {
+      const valCell = ws.getCell(rIdx, cOffset + 1);
+      valCell.border = border;
+      valCell.alignment = {
+        horizontal: typeof row[colName] === 'number' ? 'right' : 'left',
+        vertical: 'middle',
+      };
+      writeCellValue(
+        valCell,
+        row[colName],
+        colName,
+        dataFont,
+        isStriped ? stripeFill : undefined
+      );
+    });
+  });
+
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  autoFitColumns(ws, 12, 36);
+}
+
 export async function convertDataframeToExcelDownload(
   columns: string[],
   rows: DataRow[],
   sheetName = 'Sheet1'
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(sheetName.slice(0, 31));
-  if (columns.length > 0) {
-    ws.addRow(columns);
-    for (const r of rows) {
-      ws.addRow(columns.map((c) => (r[c] === undefined ? null : r[c])));
-    }
-  }
+  const ws = wb.addWorksheet(sheetName.slice(0, 31), {
+    properties: { tabColor: { argb: argb('0C831F') } },
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  populateStyledRawWorksheet(ws, columns, rows);
   const buffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(buffer);
 }
@@ -459,13 +563,11 @@ export async function exportMultiSheetWorkbook(
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
   for (const sheet of sheets) {
-    const ws = wb.addWorksheet(sheet.sheetName.slice(0, 31));
-    if (sheet.columns.length > 0) {
-      ws.addRow(sheet.columns);
-      for (const r of sheet.rows) {
-        ws.addRow(sheet.columns.map((c) => (r[c] === undefined ? null : r[c])));
-      }
-    }
+    const ws = wb.addWorksheet(sheet.sheetName.slice(0, 31), {
+      properties: { tabColor: { argb: argb('0C831F') } },
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    });
+    populateStyledRawWorksheet(ws, sheet.columns, sheet.rows);
   }
   if (wb.worksheets.length === 0) {
     wb.addWorksheet('Sheet1').getCell(1, 1).value = 'No Data';

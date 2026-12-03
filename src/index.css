@@ -1,24 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  --canvas: #f8fafc;
+  --canvas: #fafaf7;
   --surface: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --ink-strong: #0f172a;
-  --ink: #334155;
-  --ink-muted: #64748b;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --accent-primary: #0f172a;
-  --accent-primary-hover: #1e293b;
+  --surface-subtle: #f5f3ea;
+  --surface-tint: #fef9e7;
+  --ink-strong: #18181b;
+  --ink: #3f3f46;
+  --ink-muted: #71717a;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --brand-yellow: #f8cb46;
+  --brand-yellow-hover: #eab92d;
   --brand-green: #0c831f;
-  --brand-green-soft: #ecfdf3;
-  --brand-amber: #f8cb46;
-  --table-header: #0f172a;
-  --table-sub-header: #334155;
-  --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-body: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --brand-green-hover: #096918;
+  --font-arial: Arial, Helvetica, sans-serif;
 }
 
 * {
@@ -33,25 +29,44 @@ body {
   margin: 0;
   background: var(--canvas);
   color: var(--ink);
-  font-family: var(--font-body);
+  font-family: var(--font-arial);
   -webkit-font-smoothing: antialiased;
   line-height: 1.5;
+  user-select: text;
 }
 
-.font-display {
-  font-family: var(--font-display);
+.font-display,
+.font-data {
+  font-family: var(--font-arial);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-.font-data {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+.selectable-text {
+  user-select: text;
+  -webkit-user-select: text;
+  font-family: var(--font-arial);
 }
 
-/* Primary Action Button */
+/* Tab Shift Animation (compositor-only, <= 180ms) */
+@keyframes tabPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tab-panel-animate {
+  animation: tabPanelEnter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Primary Action Button (Blinkit Green) */
 .btn-primary {
   display: inline-flex;
   align-items: center;
@@ -61,11 +76,11 @@ body {
   color: #ffffff;
   border: 1px solid transparent;
   border-radius: 8px;
-  font-family: var(--font-body);
-  font-weight: 600;
+  font-family: var(--font-arial);
+  font-weight: 700;
   font-size: 13px;
   padding: 8px 16px;
-  min-height: 38px;
+  min-height: 36px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -74,7 +89,7 @@ body {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #0a6b19;
+  background: var(--brand-green-hover);
 }
 
 .btn-primary:active:not(:disabled) {
@@ -86,9 +101,36 @@ body {
   cursor: not-allowed;
 }
 
+/* Secondary Accent Button (Blinkit Yellow / Boxed) */
+.btn-accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: var(--brand-yellow);
+  color: var(--ink-strong);
+  border: 1px solid #e5b72f;
+  border-radius: 8px;
+  font-family: var(--font-arial);
+  font-weight: 700;
+  font-size: 13px;
+  padding: 7px 14px;
+  min-height: 36px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: var(--brand-yellow-hover);
+}
+
 .btn-primary:focus-visible,
 .btn-secondary:focus-visible,
+.btn-accent:focus-visible,
 .tab-btn:focus-visible,
+.subtab-btn:focus-visible,
 .form-select:focus-visible,
 .form-input:focus-visible {
   outline: 2px solid var(--brand-green);
@@ -100,16 +142,16 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   background: var(--surface);
   color: var(--ink-strong);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  font-family: var(--font-body);
+  font-family: var(--font-arial);
   font-weight: 600;
-  font-size: 13px;
-  padding: 7px 14px;
-  min-height: 38px;
+  font-size: 12.5px;
+  padding: 6px 12px;
+  min-height: 34px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -118,7 +160,7 @@ body {
 
 .btn-secondary:hover:not(:disabled) {
   background: var(--surface-subtle);
-  border-color: #94a3b8;
+  border-color: #a1a1aa;
 }
 
 .btn-secondary:disabled {
@@ -130,9 +172,10 @@ body {
 .form-label {
   display: block;
   color: var(--ink-strong);
-  font-weight: 600;
+  font-family: var(--font-arial);
+  font-weight: 700;
   font-size: 12.5px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .form-select,
@@ -141,20 +184,20 @@ body {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 8px 12px;
-  min-height: 38px;
-  font-family: var(--font-body);
-  font-size: 13.5px;
+  padding: 7px 12px;
+  min-height: 36px;
+  font-family: var(--font-arial);
+  font-size: 13px;
   color: var(--ink-strong);
   transition: border-color 150ms ease;
 }
 
 .form-select:hover,
 .form-input:hover {
-  border-color: #94a3b8;
+  border-color: #a1a1aa;
 }
 
-/* Segmented Tabs */
+/* Segmented Tabs (Blinkit Theme) */
 .tabs-bar {
   display: flex;
   flex-wrap: wrap;
@@ -170,30 +213,31 @@ body {
   align-items: center;
   gap: 6px;
   min-height: 36px;
-  padding: 6px 14px;
+  padding: 6px 12px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);
-  font-family: var(--font-body);
+  font-family: var(--font-arial);
   font-weight: 600;
-  font-size: 13px;
+  font-size: 12.5px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease,
+    transform 150ms ease;
 }
 
 .tab-btn:hover {
   color: var(--ink-strong);
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.85);
 }
 
 .tab-btn.active {
-  background: var(--surface);
+  background: var(--brand-yellow);
   color: var(--ink-strong);
-  border-color: var(--border);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  border-color: #e5b72f;
+  font-weight: 700;
 }
 
 /* Sub-tabs */
@@ -210,13 +254,14 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 5px 12px;
+  min-height: 32px;
+  padding: 5px 11px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12.5px;
+  font-family: var(--font-arial);
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -227,12 +272,14 @@ body {
 .subtab-btn:hover {
   border-color: var(--border-strong);
   color: var(--ink-strong);
+  background: var(--surface-subtle);
 }
 
 .subtab-btn.active {
-  background: var(--ink-strong);
+  background: var(--brand-green);
   color: #ffffff;
-  border-color: var(--ink-strong);
+  border-color: var(--brand-green);
+  font-weight: 700;
 }
 
 /* Single-elevation surface panel */
@@ -247,54 +294,73 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 14px 16px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 4px;
+  gap: 3px;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color 150ms ease;
+}
+
+.kpi-card:hover {
+  border-color: var(--brand-yellow);
 }
 
 .kpi-label {
   color: var(--ink-muted);
+  font-family: var(--font-arial);
   font-size: 12px;
   font-weight: 600;
+  user-select: text;
 }
 
 .kpi-value {
   color: var(--ink-strong);
-  font-family: var(--font-display);
+  font-family: var(--font-arial);
   font-weight: 700;
-  font-size: 22px;
+  font-size: 21px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  user-select: text;
+  cursor: text;
 }
 
 .kpi-hint {
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-family: var(--font-arial);
+  font-size: 11px;
+  user-select: text;
 }
 
 /* High-Density Data Table */
 .data-table-wrap {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
   overflow: auto;
   max-height: 480px;
   background: var(--surface);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
+  font-family: var(--font-arial);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .data-th {
-  background: #f1f5f9;
+  background: #f5f3ea;
   color: var(--ink-strong);
-  font-weight: 650;
+  font-family: var(--font-arial);
+  font-weight: 700;
   text-align: center;
   vertical-align: middle;
   padding: 10px 12px;
@@ -304,37 +370,42 @@ body {
   position: sticky;
   top: 0;
   z-index: 2;
+  user-select: text;
 }
 
 .data-th-primary {
-  background: #0f172a;
-  color: #ffffff;
-  font-weight: 600;
+  background: #18181b;
+  color: #f8cb46;
+  font-family: var(--font-arial);
+  font-weight: 700;
   text-align: center;
   vertical-align: middle;
   padding: 9px 12px;
-  border-bottom: 1px solid #334155;
-  border-right: 1px solid #1e293b;
+  border-bottom: 1px solid #3f3f46;
+  border-right: 1px solid #27272a;
   white-space: nowrap;
   position: sticky;
   top: 0;
   z-index: 2;
+  user-select: text;
 }
 
 .data-th-secondary {
-  background: #334155;
-  color: #f8fafc;
+  background: #27272a;
+  color: #ffffff;
+  font-family: var(--font-arial);
   font-weight: 600;
   font-size: 12px;
   text-align: center;
   vertical-align: middle;
   padding: 8px 10px;
-  border-bottom: 1px solid #1e293b;
-  border-right: 1px solid #475569;
+  border-bottom: 1px solid #18181b;
+  border-right: 1px solid #3f3f46;
   white-space: nowrap;
   position: sticky;
   top: 37px;
   z-index: 2;
+  user-select: text;
 }
 
 .data-sticky-col {
@@ -344,31 +415,35 @@ body {
 }
 
 .data-td-index {
-  background: #f8fafc;
+  background: #fafaf7;
   color: var(--ink-strong);
+  font-family: var(--font-arial);
   border-right: 1px solid var(--border-strong);
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  user-select: text;
 }
 
 .data-td {
+  font-family: var(--font-arial);
   text-align: center;
   vertical-align: middle;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  border-right: 1px solid #f1f5f9;
+  border-right: 1px solid #f4f4f5;
   white-space: nowrap;
   color: var(--ink);
+  user-select: text;
 }
 
 .data-table tbody tr:hover td {
-  background-color: #f8fafc;
+  background-color: #fefce8;
 }
 
 .data-row-total td {
-  background: #e2e8f0 !important;
-  color: #0f172a !important;
+  background: #f5f3ea !important;
+  color: #18181b !important;
   font-weight: 700 !important;
 }
 
@@ -379,8 +454,8 @@ body {
 }
 
 .data-row-city td {
-  background: #f0fdf4 !important;
-  color: #166534 !important;
+  background: #fef9e7 !important;
+  color: #713f12 !important;
   font-weight: 650 !important;
 }
 
@@ -390,8 +465,10 @@ body {
   border: 1px solid var(--border);
   color: var(--ink);
   border-radius: 10px;
-  padding: 14px 16px;
-  font-size: 13.5px;
+  padding: 13px 16px;
+  font-family: var(--font-arial);
+  font-size: 13px;
+  user-select: text;
 }
 
 .notice-error {
@@ -400,11 +477,14 @@ body {
   color: #991b1b;
   border-radius: 10px;
   padding: 12px 16px;
-  font-size: 13.5px;
+  font-family: var(--font-arial);
+  font-size: 13px;
+  user-select: text;
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
+    animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
