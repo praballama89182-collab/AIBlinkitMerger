@@ -691,7 +691,6 @@ export function buildInventoryCoverAnalytics(params: {
   const regSummaryRows: DataRow[] = [];
 
   for (const [regName, rows] of regGroups.entries()) {
-    const whs = new Set(rows.map((r) => r.warehouseName));
     const skus = new Set(rows.map((r) => r.itemId));
     const sell = Math.round(rows.reduce((s, r) => s + r.totalSellable, 0));
     const ds = Math.round(rows.reduce((s, r) => s + r.darkstoreStock, 0));
@@ -705,12 +704,10 @@ export function buildInventoryCoverAnalytics(params: {
     const inv7 = Math.round(rows.reduce((s, r) => s + r.unitsSold7d, 0));
 
     let regSalesUnits = 0;
-    let regOrders = 0;
     for (const skuId of skus) {
       const sInfo = skuInfoById.get(skuId);
       const rs = getRegionSalesStats(sInfo?.salesAgg ?? null, regName);
       regSalesUnits += rs.units;
-      regOrders += rs.orders;
     }
 
     const regSalesDrr = round2(regSalesUnits / salesSpanDays);
@@ -737,42 +734,28 @@ export function buildInventoryCoverAnalytics(params: {
 
     regSummaryRows.push({
       REGION: regName,
-      WAREHOUSES: whs.size,
-      'ACTIVE SKUs': skus.size,
-      'SELLABLE STOCK': sell,
-      DARKSTORE: ds,
+      'TOTAL SELLABLE': sell,
       WAREHOUSE: wh,
-      'IN-BETWEEN': ib,
-      INCOMING: inc,
-      UNSELLABLE: unsell,
-      '30D SOLD (INV)': inv30,
-      'SALES UNITS': Math.round(regSalesUnits),
-      'ORDER RATE/DAY': round2(regOrders / salesSpanDays),
-      'DRR (UNITS/DAY)': regActiveDrr,
+      DARKSTORE: ds,
+      'LAST 30 DAYS SOLD': inv30,
+      DRR: regActiveDrr,
       'DOH (DAYS)': regDoh ?? '—',
       'EST. STOCKOUT DATE': formatCoverDate(regDoh, sell, regActiveDrr),
       STATUS: classifyDepletionStatus(regDoh, sell, regActiveDrr),
     });
   }
 
-  regSummaryRows.sort((a, b) => Number(b['SELLABLE STOCK']) - Number(a['SELLABLE STOCK']));
+  regSummaryRows.sort((a, b) => Number(b['TOTAL SELLABLE']) - Number(a['TOTAL SELLABLE']));
   regionChart.sort((a, b) => b.sellable - a.sellable);
 
   if (regSummaryRows.length > 0) {
     regSummaryRows.push({
       REGION: 'Grand Total',
-      WAREHOUSES: warehouseSet.size,
-      'ACTIVE SKUs': skuMap.size,
-      'SELLABLE STOCK': totalSellable,
-      DARKSTORE: totalDarkstore,
+      'TOTAL SELLABLE': totalSellable,
       WAREHOUSE: totalWarehouseStock,
-      'IN-BETWEEN': totalInBetween,
-      INCOMING: totalIncoming,
-      UNSELLABLE: totalUnsellable,
-      '30D SOLD (INV)': totalInv30dSold,
-      'SALES UNITS': totalSalesUnits,
-      'ORDER RATE/DAY': overallOrderRate,
-      'DRR (UNITS/DAY)': overallDrr,
+      DARKSTORE: totalDarkstore,
+      'LAST 30 DAYS SOLD': totalInv30dSold,
+      DRR: overallDrr,
       'DOH (DAYS)': overallDoh ?? '—',
       'EST. STOCKOUT DATE': overallEstCoverDate,
       STATUS: classifyDepletionStatus(overallDoh, totalSellable, overallDrr),
@@ -783,18 +766,11 @@ export function buildInventoryCoverAnalytics(params: {
     kind: 'flat',
     columns: [
       'REGION',
-      'WAREHOUSES',
-      'ACTIVE SKUs',
-      'SELLABLE STOCK',
-      'DARKSTORE',
+      'TOTAL SELLABLE',
       'WAREHOUSE',
-      'IN-BETWEEN',
-      'INCOMING',
-      'UNSELLABLE',
-      '30D SOLD (INV)',
-      'SALES UNITS',
-      'ORDER RATE/DAY',
-      'DRR (UNITS/DAY)',
+      'DARKSTORE',
+      'LAST 30 DAYS SOLD',
+      'DRR',
       'DOH (DAYS)',
       'EST. STOCKOUT DATE',
       'STATUS',
@@ -834,10 +810,6 @@ export function buildInventoryCoverAnalytics(params: {
       const rSell = Math.round(rRows.reduce((s, r) => s + r.totalSellable, 0));
       const rDs = Math.round(rRows.reduce((s, r) => s + r.darkstoreStock, 0));
       const rWh = Math.round(rRows.reduce((s, r) => s + r.warehouseStock, 0));
-      const rInc = Math.round(
-        rRows.reduce((s, r) => s + (r.netScheduled > 0 ? r.netScheduled : r.incomingScheduled), 0)
-      );
-      const rUnsell = Math.round(rRows.reduce((s, r) => s + r.totalUnsellable, 0));
       const rInv30 = Math.round(rRows.reduce((s, r) => s + r.unitsSold30d, 0));
       const rInv7 = Math.round(rRows.reduce((s, r) => s + r.unitsSold7d, 0));
 
@@ -856,15 +828,12 @@ export function buildInventoryCoverAnalytics(params: {
 
       hierarchyRows.push({
         'REGION / WAREHOUSE / PRODUCT': `📍 ${regName}`,
-        'ITEM ID / CODE': `${rSkuIds.size} SKUs`,
-        MRP: '—',
-        'SELLABLE STOCK': rSell,
-        DARKSTORE: rDs,
+        MRP: `${rSkuIds.size} SKUs`,
+        'TOTAL SELLABLE': rSell,
         WAREHOUSE: rWh,
-        INCOMING: rInc,
-        UNSELLABLE: rUnsell,
-        '30D SOLD (INV)': rInv30,
-        'DRR (UNITS/DAY)': rDrr,
+        DARKSTORE: rDs,
+        'LAST 30 DAYS SOLD': rInv30,
+        DRR: rDrr,
         'DOH (DAYS)': rDoh ?? '—',
         'EST. STOCKOUT DATE': formatCoverDate(rDoh, rSell, rDrr),
         STATUS: classifyDepletionStatus(rDoh, rSell, rDrr),
@@ -881,27 +850,19 @@ export function buildInventoryCoverAnalytics(params: {
         const wSell = Math.round(wRows.reduce((s, r) => s + r.totalSellable, 0));
         const wDs = Math.round(wRows.reduce((s, r) => s + r.darkstoreStock, 0));
         const wWh = Math.round(wRows.reduce((s, r) => s + r.warehouseStock, 0));
-        const wInc = Math.round(
-          wRows.reduce((s, r) => s + (r.netScheduled > 0 ? r.netScheduled : r.incomingScheduled), 0)
-        );
-        const wUnsell = Math.round(wRows.reduce((s, r) => s + r.totalUnsellable, 0));
         const wInv30 = Math.round(wRows.reduce((s, r) => s + r.unitsSold30d, 0));
         const wInv7 = Math.round(wRows.reduce((s, r) => s + r.unitsSold7d, 0));
         const wDrr = effectiveBasis === 'inv7' ? round2(wInv7 / 7) : round2(wInv30 / 30);
         const wDoh = wDrr > 0 ? round2(wSell / wDrr) : null;
-        const wId = wRows[0]?.warehouseId || '';
 
         hierarchyRows.push({
           'REGION / WAREHOUSE / PRODUCT': `  🏙️ ${whName}`,
-          'ITEM ID / CODE': wId ? `WH #${wId}` : '—',
           MRP: '—',
-          'SELLABLE STOCK': wSell,
-          DARKSTORE: wDs,
+          'TOTAL SELLABLE': wSell,
           WAREHOUSE: wWh,
-          INCOMING: wInc,
-          UNSELLABLE: wUnsell,
-          '30D SOLD (INV)': wInv30,
-          'DRR (UNITS/DAY)': wDrr,
+          DARKSTORE: wDs,
+          'LAST 30 DAYS SOLD': wInv30,
+          DRR: wDrr,
           'DOH (DAYS)': wDoh ?? '—',
           'EST. STOCKOUT DATE': formatCoverDate(wDoh, wSell, wDrr),
           STATUS: classifyDepletionStatus(wDoh, wSell, wDrr),
@@ -912,7 +873,6 @@ export function buildInventoryCoverAnalytics(params: {
         );
         for (const item of sortedItems) {
           const sInfo = skuInfoById.get(item.itemId);
-          const itemInc = item.netScheduled > 0 ? item.netScheduled : item.incomingScheduled;
           const itemDrr =
             effectiveBasis === 'inv7'
               ? round2(item.unitsSold7d / 7)
@@ -923,15 +883,12 @@ export function buildInventoryCoverAnalytics(params: {
 
           hierarchyRows.push({
             'REGION / WAREHOUSE / PRODUCT': `     ▸ ${item.itemName}`,
-            'ITEM ID / CODE': item.itemId,
             MRP: sInfo?.mrpDisplay || '—',
-            'SELLABLE STOCK': Math.round(item.totalSellable),
-            DARKSTORE: Math.round(item.darkstoreStock),
+            'TOTAL SELLABLE': Math.round(item.totalSellable),
             WAREHOUSE: Math.round(item.warehouseStock),
-            INCOMING: Math.round(itemInc),
-            UNSELLABLE: Math.round(item.totalUnsellable),
-            '30D SOLD (INV)': Math.round(item.unitsSold30d),
-            'DRR (UNITS/DAY)': itemDrr,
+            DARKSTORE: Math.round(item.darkstoreStock),
+            'LAST 30 DAYS SOLD': Math.round(item.unitsSold30d),
+            DRR: itemDrr,
             'DOH (DAYS)': itemDoh ?? '—',
             'EST. STOCKOUT DATE': coverDate,
             STATUS: status,
@@ -940,17 +897,13 @@ export function buildInventoryCoverAnalytics(params: {
           flatHierarchyRows.push({
             REGION: regName,
             WAREHOUSE: whName,
-            'WAREHOUSE ID': item.warehouseId,
-            'ITEM ID': item.itemId,
             'ITEM NAME': item.itemName,
             MRP: sInfo?.mrpDisplay || '—',
-            'SELLABLE STOCK': Math.round(item.totalSellable),
-            DARKSTORE: Math.round(item.darkstoreStock),
+            'TOTAL SELLABLE': Math.round(item.totalSellable),
             WAREHOUSE_STOCK: Math.round(item.warehouseStock),
-            INCOMING: Math.round(itemInc),
-            UNSELLABLE: Math.round(item.totalUnsellable),
-            '30D SOLD (INV)': Math.round(item.unitsSold30d),
-            'DRR (UNITS/DAY)': itemDrr,
+            DARKSTORE: Math.round(item.darkstoreStock),
+            'LAST 30 DAYS SOLD': Math.round(item.unitsSold30d),
+            DRR: itemDrr,
             'DOH (DAYS)': itemDoh ?? '—',
             'EST. STOCKOUT DATE': coverDate,
             STATUS: status,
@@ -966,15 +919,12 @@ export function buildInventoryCoverAnalytics(params: {
 
       hierarchyRows.push({
         'REGION / WAREHOUSE / PRODUCT': `📍 ${sInfo.bucket.itemName}`,
-        'ITEM ID / CODE': sInfo.bucket.itemId,
         MRP: sInfo.mrpDisplay,
-        'SELLABLE STOCK': Math.round(sInfo.bucket.totalSellable),
-        DARKSTORE: Math.round(sInfo.bucket.darkstoreStock),
+        'TOTAL SELLABLE': Math.round(sInfo.bucket.totalSellable),
         WAREHOUSE: Math.round(sInfo.bucket.warehouseStock),
-        INCOMING: Math.round(sInfo.bucket.incoming),
-        UNSELLABLE: Math.round(sInfo.bucket.totalUnsellable),
-        '30D SOLD (INV)': Math.round(sInfo.bucket.unitsSold30d),
-        'DRR (UNITS/DAY)': sInfo.activeDrr,
+        DARKSTORE: Math.round(sInfo.bucket.darkstoreStock),
+        'LAST 30 DAYS SOLD': Math.round(sInfo.bucket.unitsSold30d),
+        DRR: sInfo.activeDrr,
         'DOH (DAYS)': sInfo.doh ?? '—',
         'EST. STOCKOUT DATE': sInfo.estCoverDate,
         STATUS: sInfo.depletionStatus,
@@ -991,10 +941,6 @@ export function buildInventoryCoverAnalytics(params: {
         const rSell = Math.round(rRows.reduce((s, r) => s + r.totalSellable, 0));
         const rDs = Math.round(rRows.reduce((s, r) => s + r.darkstoreStock, 0));
         const rWh = Math.round(rRows.reduce((s, r) => s + r.warehouseStock, 0));
-        const rInc = Math.round(
-          rRows.reduce((s, r) => s + (r.netScheduled > 0 ? r.netScheduled : r.incomingScheduled), 0)
-        );
-        const rUnsell = Math.round(rRows.reduce((s, r) => s + r.totalUnsellable, 0));
         const rInv30 = Math.round(rRows.reduce((s, r) => s + r.unitsSold30d, 0));
         const rInv7 = Math.round(rRows.reduce((s, r) => s + r.unitsSold7d, 0));
         const rSalesStats = getRegionSalesStats(sInfo.salesAgg, regName);
@@ -1008,22 +954,18 @@ export function buildInventoryCoverAnalytics(params: {
 
         hierarchyRows.push({
           'REGION / WAREHOUSE / PRODUCT': `  🏙️ ${regName} (${rRows.map((x) => x.warehouseCity).filter((v, i, a) => a.indexOf(v) === i).join(', ')})`,
-          'ITEM ID / CODE': `${rRows.length} wh`,
           MRP: sInfo.mrpDisplay,
-          'SELLABLE STOCK': rSell,
-          DARKSTORE: rDs,
+          'TOTAL SELLABLE': rSell,
           WAREHOUSE: rWh,
-          INCOMING: rInc,
-          UNSELLABLE: rUnsell,
-          '30D SOLD (INV)': rInv30,
-          'DRR (UNITS/DAY)': rDrr,
+          DARKSTORE: rDs,
+          'LAST 30 DAYS SOLD': rInv30,
+          DRR: rDrr,
           'DOH (DAYS)': rDoh ?? '—',
           'EST. STOCKOUT DATE': formatCoverDate(rDoh, rSell, rDrr),
           STATUS: classifyDepletionStatus(rDoh, rSell, rDrr),
         });
 
         for (const item of rRows) {
-          const itemInc = item.netScheduled > 0 ? item.netScheduled : item.incomingScheduled;
           const itemDrr =
             effectiveBasis === 'inv7'
               ? round2(item.unitsSold7d / 7)
@@ -1034,33 +976,27 @@ export function buildInventoryCoverAnalytics(params: {
 
           hierarchyRows.push({
             'REGION / WAREHOUSE / PRODUCT': `     ▸ ${item.warehouseName}`,
-            'ITEM ID / CODE': item.warehouseId ? `WH #${item.warehouseId}` : '—',
             MRP: sInfo.mrpDisplay,
-            'SELLABLE STOCK': Math.round(item.totalSellable),
-            DARKSTORE: Math.round(item.darkstoreStock),
+            'TOTAL SELLABLE': Math.round(item.totalSellable),
             WAREHOUSE: Math.round(item.warehouseStock),
-            INCOMING: Math.round(itemInc),
-            UNSELLABLE: Math.round(item.totalUnsellable),
-            '30D SOLD (INV)': Math.round(item.unitsSold30d),
-            'DRR (UNITS/DAY)': itemDrr,
+            DARKSTORE: Math.round(item.darkstoreStock),
+            'LAST 30 DAYS SOLD': Math.round(item.unitsSold30d),
+            DRR: itemDrr,
             'DOH (DAYS)': itemDoh ?? '—',
             'EST. STOCKOUT DATE': coverDate,
             STATUS: status,
           });
 
           flatHierarchyRows.push({
-            'ITEM ID': sInfo.bucket.itemId,
             'ITEM NAME': sInfo.bucket.itemName,
             MRP: sInfo.mrpDisplay,
             REGION: regName,
             WAREHOUSE: item.warehouseName,
-            'SELLABLE STOCK': Math.round(item.totalSellable),
-            DARKSTORE: Math.round(item.darkstoreStock),
+            'TOTAL SELLABLE': Math.round(item.totalSellable),
             WAREHOUSE_STOCK: Math.round(item.warehouseStock),
-            INCOMING: Math.round(itemInc),
-            UNSELLABLE: Math.round(item.totalUnsellable),
-            '30D SOLD (INV)': Math.round(item.unitsSold30d),
-            'DRR (UNITS/DAY)': itemDrr,
+            DARKSTORE: Math.round(item.darkstoreStock),
+            'LAST 30 DAYS SOLD': Math.round(item.unitsSold30d),
+            DRR: itemDrr,
             'DOH (DAYS)': itemDoh ?? '—',
             'EST. STOCKOUT DATE': coverDate,
             STATUS: status,
@@ -1072,15 +1008,12 @@ export function buildInventoryCoverAnalytics(params: {
 
   const hierarchyCols = [
     'REGION / WAREHOUSE / PRODUCT',
-    'ITEM ID / CODE',
     'MRP',
-    'SELLABLE STOCK',
-    'DARKSTORE',
+    'TOTAL SELLABLE',
     'WAREHOUSE',
-    'INCOMING',
-    'UNSELLABLE',
-    '30D SOLD (INV)',
-    'DRR (UNITS/DAY)',
+    'DARKSTORE',
+    'LAST 30 DAYS SOLD',
+    'DRR',
     'DOH (DAYS)',
     'EST. STOCKOUT DATE',
     'STATUS',
@@ -1098,110 +1031,60 @@ export function buildInventoryCoverAnalytics(params: {
     rows: flatHierarchyRows,
   };
 
-  // 3. Detailed SKU-Wise Inventory & Sales DRR Mapping Table
+  // 3. Detailed SKU-Wise Inventory & Sales DRR Mapping Table (grouped internally by Item ID, Item ID hidden)
   const skuMappingRows: DataRow[] = filteredSkus.map((s) => {
     const b = s.bucket;
     return {
-      'ITEM ID': b.itemId,
       'ITEM NAME': b.itemName,
       MRP: s.mrpDisplay,
       'VARIANT CHECK': s.variantNote,
-      UPC: b.upc || '—',
-      'STOCKED WHs': `${b.warehousesStocked.size}/${b.warehousesAll.size}`,
-      'CURRENT STOCK': Math.round(b.totalSellable),
-      DARKSTORE: Math.round(b.darkstoreStock),
+      'TOTAL SELLABLE': Math.round(b.totalSellable),
       WAREHOUSE: Math.round(b.warehouseStock),
-      'IN-BETWEEN': Math.round(b.inBetweenStock),
-      INCOMING: Math.round(b.incoming),
-      'EFFECTIVE STOCK': Math.round(b.totalSellable + b.incoming),
-      UNSELLABLE: Math.round(b.totalUnsellable),
-      'EXPIRY / DMG RISK': Math.round(b.damaged + b.expired + b.nearExpiry),
-      'INV 7D SOLD': Math.round(b.unitsSold7d),
-      'INV 30D SOLD': Math.round(b.unitsSold30d),
-      'SALES UNITS': s.salesUnits,
-      'SALES DRR': s.salesDrr,
-      'INV 30D DRR': s.inv30Drr,
-      'ORDER RATE/DAY': s.orderRate,
-      'ACTIVE DRR': s.activeDrr,
+      DARKSTORE: Math.round(b.darkstoreStock),
+      'LAST 30 DAYS SOLD': Math.round(b.unitsSold30d),
+      DRR: s.activeDrr,
       'DOH (DAYS)': s.doh ?? '—',
-      'TOTAL DOH (+INC)': s.totalDohWithIncoming ?? '—',
       'EST. STOCKOUT DATE': s.estCoverDate,
-      'DEPLETION STATUS': s.depletionStatus,
-      'VELOCITY CLASS': s.velocityClass,
-      '7D vs 30D TREND': s.trend7vs30,
+      STATUS: s.depletionStatus,
     };
   });
 
   if (skuMappingRows.length > 0) {
     const sumNum = (col: string) =>
       skuMappingRows.reduce((acc, row) => acc + (Number(row[col]) || 0), 0);
-    const fSell = sumNum('CURRENT STOCK');
-    const fInc = sumNum('INCOMING');
-    const fActiveDrr = round2(sumNum('ACTIVE DRR'));
+    const fSell = sumNum('TOTAL SELLABLE');
+    const fActiveDrr = round2(sumNum('DRR'));
     const fDoh = fActiveDrr > 0 ? round2(fSell / fActiveDrr) : null;
-    const fTotDoh = fActiveDrr > 0 ? round2((fSell + fInc) / fActiveDrr) : null;
 
     skuMappingRows.push({
-      'ITEM ID': `Grand Total (${skuMappingRows.length} SKUs)`,
-      'ITEM NAME': 'All Filtered Products',
+      'ITEM NAME': `Grand Total (${skuMappingRows.length} SKUs)`,
       MRP: '—',
       'VARIANT CHECK': `${filteredSkus.filter((x) => x.isMultiVariant).length} variants`,
-      UPC: '—',
-      'STOCKED WHs': `${warehouseSet.size} WHs`,
-      'CURRENT STOCK': fSell,
-      DARKSTORE: sumNum('DARKSTORE'),
+      'TOTAL SELLABLE': fSell,
       WAREHOUSE: sumNum('WAREHOUSE'),
-      'IN-BETWEEN': sumNum('IN-BETWEEN'),
-      INCOMING: fInc,
-      'EFFECTIVE STOCK': sumNum('EFFECTIVE STOCK'),
-      UNSELLABLE: sumNum('UNSELLABLE'),
-      'EXPIRY / DMG RISK': sumNum('EXPIRY / DMG RISK'),
-      'INV 7D SOLD': sumNum('INV 7D SOLD'),
-      'INV 30D SOLD': sumNum('INV 30D SOLD'),
-      'SALES UNITS': sumNum('SALES UNITS'),
-      'SALES DRR': round2(sumNum('SALES DRR')),
-      'INV 30D DRR': round2(sumNum('INV 30D DRR')),
-      'ORDER RATE/DAY': round2(sumNum('ORDER RATE/DAY')),
-      'ACTIVE DRR': fActiveDrr,
+      DARKSTORE: sumNum('DARKSTORE'),
+      'LAST 30 DAYS SOLD': sumNum('LAST 30 DAYS SOLD'),
+      DRR: fActiveDrr,
       'DOH (DAYS)': fDoh ?? '—',
-      'TOTAL DOH (+INC)': fTotDoh ?? '—',
       'EST. STOCKOUT DATE': formatCoverDate(fDoh, fSell, fActiveDrr),
-      'DEPLETION STATUS': classifyDepletionStatus(fDoh, fSell, fActiveDrr),
-      'VELOCITY CLASS': '—',
-      '7D vs 30D TREND': '—',
+      STATUS: classifyDepletionStatus(fDoh, fSell, fActiveDrr),
     });
   }
 
   const skuMappingTable: FlatTable = {
     kind: 'flat',
     columns: [
-      'ITEM ID',
       'ITEM NAME',
       'MRP',
       'VARIANT CHECK',
-      'UPC',
-      'STOCKED WHs',
-      'CURRENT STOCK',
-      'DARKSTORE',
+      'TOTAL SELLABLE',
       'WAREHOUSE',
-      'IN-BETWEEN',
-      'INCOMING',
-      'EFFECTIVE STOCK',
-      'UNSELLABLE',
-      'EXPIRY / DMG RISK',
-      'INV 7D SOLD',
-      'INV 30D SOLD',
-      'SALES UNITS',
-      'SALES DRR',
-      'INV 30D DRR',
-      'ORDER RATE/DAY',
-      'ACTIVE DRR',
+      'DARKSTORE',
+      'LAST 30 DAYS SOLD',
+      'DRR',
       'DOH (DAYS)',
-      'TOTAL DOH (+INC)',
       'EST. STOCKOUT DATE',
-      'DEPLETION STATUS',
-      'VELOCITY CLASS',
-      '7D vs 30D TREND',
+      'STATUS',
     ],
     rows: skuMappingRows,
   };
@@ -1220,11 +1103,9 @@ export function buildInventoryCoverAnalytics(params: {
         const mDrr = round2(mStat.units / salesSpanDays);
         variantAuditRows.push({
           'ITEM NAME': s.bucket.itemName,
-          'ITEM ID': s.bucket.itemId,
-          UPC: s.bucket.upc || '—',
-          'VARIANT REASON': 'Multiple MRPs under same Item ID',
+          'VARIANT REASON': 'Multiple MRPs under same SKU',
           MRP: mrpLbl,
-          'CURRENT STOCK (ITEM ID)': Math.round(s.bucket.totalSellable),
+          'CURRENT STOCK': Math.round(s.bucket.totalSellable),
           'MRP SALES UNITS': Math.round(mStat.units),
           'MRP SALES (₹)': round2(mStat.sales),
           'MRP DRR': mDrr,
@@ -1234,11 +1115,9 @@ export function buildInventoryCoverAnalytics(params: {
     } else {
       variantAuditRows.push({
         'ITEM NAME': s.bucket.itemName,
-        'ITEM ID': s.bucket.itemId,
-        UPC: s.bucket.upc || '—',
         'VARIANT REASON': s.variantNote,
         MRP: s.mrpDisplay,
-        'CURRENT STOCK (ITEM ID)': Math.round(s.bucket.totalSellable),
+        'CURRENT STOCK': Math.round(s.bucket.totalSellable),
         'MRP SALES UNITS': s.salesUnits,
         'MRP SALES (₹)': s.salesGross,
         'MRP DRR': s.salesDrr,
@@ -1251,11 +1130,9 @@ export function buildInventoryCoverAnalytics(params: {
     kind: 'flat',
     columns: [
       'ITEM NAME',
-      'ITEM ID',
-      'UPC',
       'VARIANT REASON',
       'MRP',
-      'CURRENT STOCK (ITEM ID)',
+      'CURRENT STOCK',
       'MRP SALES UNITS',
       'MRP SALES (₹)',
       'MRP DRR',

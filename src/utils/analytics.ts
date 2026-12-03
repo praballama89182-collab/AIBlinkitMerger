@@ -104,9 +104,33 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
   const isPercentage =
     col.includes('%') || col.includes('ACOS') || col.includes('TACOS') || col.includes('T-ACOS');
 
+  const isExplicitDecimalMetric = [
+    'ROAS',
+    'AD ROAS',
+    'DIRECT ROAS',
+    'TOTAL ROAS',
+    'TROAS',
+    'AOV',
+    'AOV (₹)',
+    'CPM',
+    'DRR',
+    'DRR (UNITS/DAY)',
+    'SALES DRR',
+    'INV 30D DRR',
+    'ACTIVE DRR',
+    'MRP DRR',
+    'ORDER RATE/DAY',
+    'MRP ORDER RATE/DAY',
+    'DOH (DAYS)',
+    'TOTAL DOH (+INC)',
+    'REGIONAL DOH',
+    'HALO RATIO',
+  ].includes(col);
+
   if (typeof value === 'number' && Number.isFinite(value)) {
+    const rounded = round2(value);
     if (isPercentage) {
-      return `${value.toFixed(2)}%`;
+      return `${rounded.toFixed(2)}%`;
     }
     if (
       [
@@ -117,20 +141,34 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
         'TOTAL SALES',
         'OVERALL SALES',
         'OV SALES',
+        'ORGANIC SALES (₹)',
+        'GROSS SALES (₹)',
+        'SALES REVENUE (₹)',
         'MRP SALES (₹)',
       ].includes(col)
     ) {
-      return Math.round(value).toLocaleString('en-US');
+      return Math.abs(rounded - Math.round(rounded)) < 1e-6
+        ? Math.round(rounded).toLocaleString('en-US')
+        : rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
-    if (col === 'AOV') {
-      return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (isExplicitDecimalMetric) {
+      return rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
-    if (Number.isInteger(value)) {
-      return value.toLocaleString('en-US');
+    if (Math.abs(rounded - Math.round(rounded)) < 1e-6) {
+      return Math.round(rounded).toLocaleString('en-US');
     }
-    return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return rounded.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
-  return String(value);
+
+  // Also round numeric percentage strings if needed (e.g. "12.3456%")
+  const str = String(value);
+  if (str.endsWith('%')) {
+    const num = Number(str.slice(0, -1).replace(/,/g, '').trim());
+    if (Number.isFinite(num)) {
+      return `${round2(num).toFixed(2)}%`;
+    }
+  }
+  return str;
 }
 
 export function createMonthlySummaryTable(
@@ -1919,7 +1957,6 @@ export function createSkuPerformanceTable(
       const sales = round2(g.sales);
       return {
         'PRODUCT NAME': g.product,
-        'ITEM ID': g.itemId,
         MRP: g.mrp,
         ORDERS: orders,
         'UNITS SOLD': Math.round(g.units),
@@ -1935,8 +1972,7 @@ export function createSkuPerformanceTable(
     const totUnits = rows.reduce((s, r) => s + Number(r['UNITS SOLD']), 0);
     const totSales = round2(rows.reduce((s, r) => s + Number(r['GROSS SALES (₹)']), 0));
     rows.push({
-      'PRODUCT NAME': 'Grand Total',
-      'ITEM ID': `${rows.length} SKUs`,
+      'PRODUCT NAME': `Grand Total (${rows.length} SKUs)`,
       MRP: '—',
       ORDERS: totOrders,
       'UNITS SOLD': totUnits,
@@ -1948,7 +1984,7 @@ export function createSkuPerformanceTable(
 
   return {
     kind: 'flat',
-    columns: ['PRODUCT NAME', 'ITEM ID', 'MRP', 'ORDERS', 'UNITS SOLD', 'GROSS SALES (₹)', 'AOV (₹)', 'SHARE %'],
+    columns: ['PRODUCT NAME', 'MRP', 'ORDERS', 'UNITS SOLD', 'GROSS SALES (₹)', 'AOV (₹)', 'SHARE %'],
     rows,
   };
 }

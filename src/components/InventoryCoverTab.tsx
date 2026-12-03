@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Layers, Package, Upload } from 'lucide-react';
 import type {
   FlatTable,
@@ -12,10 +12,12 @@ import {
   type RegionGroupingMode,
 } from '../utils/inventoryAnalytics';
 import {
-  exportCompactMomWorkbook,
+  captureSvgChartsInContainer,
+  exportRichSectionWorkbook,
   styleAndExportPivot,
   triggerExcelDownload,
 } from '../utils/excelExport';
+import { ChartExpandWrapper } from './ChartExpandWrapper';
 import { DataTable } from './DataTable';
 
 interface InventoryCoverTabProps {
@@ -24,6 +26,7 @@ interface InventoryCoverTabProps {
   selectedMonth: string;
   hasSalesData: boolean;
   onTriggerInventoryUpload: () => void;
+  onRegisterExport?: (fn: (() => Promise<void>) | null) => void;
 }
 
 export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
@@ -32,12 +35,14 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
   selectedMonth,
   hasSalesData,
   onTriggerInventoryUpload,
+  onRegisterExport,
 }) => {
   const [drrBasis, setDrrBasis] = useState<DrrBasis>('sales');
   const [regionMode, setRegionMode] = useState<RegionGroupingMode>('state');
   const [hierarchyMode, setHierarchyMode] = useState<HierarchyViewMode>('region_product');
   const [regionFilter, setRegionFilter] = useState<string>('All Regions');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const hasInv = Boolean(inventoryData && inventoryData.rows.length > 0);
 
@@ -68,6 +73,108 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     regionFilter,
     searchQuery,
   ]);
+
+  const handleRichInventoryExport = useCallback(async () => {
+    if (!analytics) return;
+    const snapshots = await captureSvgChartsInContainer(rootRef.current);
+    const regionChartRows = analytics.regionChart.map((r) => ({
+      REGION: r.region,
+      SELLABLE: Math.round(r.sellable),
+      DARKSTORE: Math.round(r.darkstore),
+      'WAREHOUSE + TRANSIT': Math.round(r.warehouseAndTransit),
+      'INCOMING SCHEDULED': Math.round(r.incoming),
+      DRR: r.drr,
+      'DOH (DAYS)': r.doh ?? '—',
+    }));
+
+    const bytes = await exportRichSectionWorkbook({
+      title: `Inventory & Stock Cover Report (${selectedMonth})`,
+      subtitle: `Region Mode: ${regionMode.toUpperCase()} · Filter: ${regionFilter}`,
+      kpis: [
+        {
+          label: 'Sellable Stock',
+          value: analytics.totalSellable,
+          note: `Incoming: ${analytics.totalIncoming.toLocaleString('en-US')} · Unsellable: ${analytics.totalUnsellable.toLocaleString('en-US')}`,
+        },
+        {
+          label: 'Warehouse Stock',
+          value: analytics.totalWarehouseStock,
+          note: `In-Between: ${analytics.totalInBetween.toLocaleString('en-US')}`,
+        },
+        {
+          label: 'Darkstore Stock',
+          value: analytics.totalDarkstore,
+          note: `${analytics.skuCount} SKUs · ${analytics.warehouseCount} Warehouses`,
+        },
+        {
+          label: 'Sales Total Sold',
+          value:
+            hasSalesData
+              ? Math.round(
+                  analytics.totalSalesGross > 0
+                    ? analytics.totalSalesGross
+                    : analytics.overallReportSalesGross
+                )
+              : 'Upload Sales File',
+          note: hasSalesData ? `${analytics.totalSalesOrders} Orders (${selectedMonth})` : '',
+        },
+        {
+          label: 'Units Total Sold',
+          value:
+            hasSalesData && analytics.totalSalesUnits > 0
+              ? analytics.totalSalesUnits
+              : analytics.totalInv30dSold,
+          note: `Inv 30D: ${analytics.totalInv30dSold} · Inv 7D: ${analytics.totalInv7dSold}`,
+        },
+        {
+          label: 'Overall DRR',
+          value: analytics.overallDrr,
+          note: `Overall DOH: ${analytics.overallDoh !== null ? `${analytics.overallDoh.toFixed(2)} days` : '—'}`,
+        },
+      ],
+      charts:
+        regionChartRows.length > 0
+          ? [
+              {
+                sheetName: 'Region_Distribution_Chart',
+                title: 'Regional Inventory Distribution & Cover Horizon',
+                columns: [
+                  'REGION',
+                  'SELLABLE',
+                  'DARKSTORE',
+                  'WAREHOUSE + TRANSIT',
+                  'INCOMING SCHEDULED',
+                  'DRR',
+                  'DOH (DAYS)',
+                ],
+                rows: regionChartRows,
+                snapshot: snapshots[0] ?? null,
+              },
+            ]
+          : [],
+      tables: {
+        Region_Summary: analytics.regionSummaryTable,
+        Region_Product_Hierarchy: analytics.hierarchyTable,
+        Region_Product_Flat: analytics.flatHierarchyExportTable,
+        SKU_Cover_Mapping: analytics.skuMappingTable,
+        Variant_MRP_Audit:
+          analytics.variantAuditTable.rows.length > 0
+            ? analytics.variantAuditTable
+            : null,
+      },
+    });
+
+    triggerExcelDownload(
+      bytes,
+      `Inventory_Cover_${selectedMonth.replace(/ /g, '_')}.xlsx`
+    );
+  }, [analytics, selectedMonth, regionMode, regionFilter, hasSalesData]);
+
+  useEffect(() => {
+    if (!onRegisterExport) return;
+    onRegisterExport(hasInv && analytics ? handleRichInventoryExport : null);
+    return () => onRegisterExport(null);
+  }, [onRegisterExport, hasInv, analytics, handleRichInventoryExport]);
 
   if (!hasInv || !analytics) {
     return (
@@ -100,6 +207,14 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     ...analytics.regionChart.map((r) => r.sellable + r.incoming)
   );
 
+  const visibleRegionBars = analytics.regionChart.slice(0, 12);
+  const svgRowH = 38;
+  const svgW = 860;
+  const svgH = Math.max(150, visibleRegionBars.length * svgRowH + 16);
+  const labelW = 200;
+  const rightW = 145;
+  const barTrackW = svgW - labelW - rightW - 24;
+
   const basisLabel =
     analytics.activeDrrBasis === 'sales'
       ? `Sales Report DRR (${analytics.salesSpanDays}d window)`
@@ -108,7 +223,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
         : 'Inventory Last 30D Velocity';
 
   return (
-    <div className="tab-panel-animate space-y-6">
+    <div ref={rootRef} className="tab-panel-animate space-y-6">
       {/* Controls Bar */}
       <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -164,22 +279,21 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           </div>
 
           <div>
-            <label className="form-label">Search Product / Item ID / MRP</label>
+            <label className="form-label">Search Product / MRP / Warehouse</label>
             <input
               type="text"
               className="form-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter name, ID, UPC or MRP..."
+              placeholder="Filter product name, warehouse or MRP..."
             />
           </div>
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-600">
           <span>
-            Active DRR source: <strong className="text-[#1E3A8A]">{basisLabel}</strong> · Mapping
-            key: <strong className="text-[#1E3A8A]">Item ID</strong> (keeps different MRPs/variants
-            separate)
+            Active DRR source: <strong className="text-[#1E3A8A]">{basisLabel}</strong> · Variant
+            mapping preserves separate <strong className="text-[#1E3A8A]">SKU &amp; MRP</strong> rows
           </span>
           {!hasSalesData && (
             <span className="text-[#0284C7] font-semibold">
@@ -210,8 +324,8 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           <div className="kpi-hint tabular-nums">
             In-Between: {analytics.totalInBetween.toLocaleString('en-US')} ·{' '}
             {analytics.totalSellable > 0
-              ? ((analytics.totalWarehouseStock / analytics.totalSellable) * 100).toFixed(1)
-              : '0.0'}
+              ? ((analytics.totalWarehouseStock / analytics.totalSellable) * 100).toFixed(2)
+              : '0.00'}
             % of Sellable
           </div>
         </div>
@@ -223,8 +337,8 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           </div>
           <div className="kpi-hint tabular-nums">
             {analytics.totalSellable > 0
-              ? ((analytics.totalDarkstore / analytics.totalSellable) * 100).toFixed(1)
-              : '0.0'}
+              ? ((analytics.totalDarkstore / analytics.totalSellable) * 100).toFixed(2)
+              : '0.00'}
             % of Sellable · {analytics.skuCount} SKUs / {analytics.warehouseCount} WHs
           </div>
         </div>
@@ -247,7 +361,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
             {hasSalesData
               ? analytics.totalSalesGross > 0
                 ? `${analytics.totalSalesOrders.toLocaleString('en-US')} Orders · ${selectedMonth}`
-                : `Full Sales Report (${selectedMonth}) · 0 SKU ID matches`
+                : `Full Sales Report (${selectedMonth}) · 0 SKU matches`
               : 'Inventory .xlsx has units only (no ₹ column)'}
           </div>
         </div>
@@ -268,18 +382,12 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
         </div>
       </div>
 
-      {/* Regional Stock vs Incoming Visual Chart */}
-      {analytics.regionChart.length > 0 && (
-        <div className="surface-panel p-4 bg-[#F8FAFC]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-            <div>
-              <h3 className="text-sm font-bold text-[#1E3A8A] m-0">
-                Regional Inventory Distribution &amp; Cover Horizon
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5 mb-0">
-                Darkstore, Warehouse + In-Between, and Scheduled Incoming stock stacked by region
-              </p>
-            </div>
+      {/* Expandable / Pinch-Zoomable Regional Stock vs Incoming SVG Visual Chart */}
+      {visibleRegionBars.length > 0 && (
+        <ChartExpandWrapper
+          title="Regional Inventory Distribution & Cover Horizon"
+          subtitle="Darkstore, Warehouse + In-Between, and Scheduled Incoming stock stacked by region"
+          headerRight={
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-sm bg-[#1D4ED8]" /> Darkstore
@@ -291,63 +399,104 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
                 <span className="w-2.5 h-2.5 rounded-sm bg-[#7DD3FC]" /> Incoming Scheduled
               </span>
             </div>
-          </div>
+          }
+        >
+          {({ isExpanded }) => (
+            <svg
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              style={{
+                width: '100%',
+                minWidth: '560px',
+                height: isExpanded
+                  ? `${Math.max(360, visibleRegionBars.length * 44)}px`
+                  : `${Math.max(220, visibleRegionBars.length * 36)}px`,
+                fontFamily: 'Arial, Helvetica, sans-serif',
+              }}
+            >
+              {visibleRegionBars.map((item, idx) => {
+                const yTop = 8 + idx * svgRowH;
+                const dsW = item.darkstore > 0 ? Math.max(3, (item.darkstore / maxChartStock) * barTrackW) : 0;
+                const whW =
+                  item.warehouseAndTransit > 0
+                    ? Math.max(3, (item.warehouseAndTransit / maxChartStock) * barTrackW)
+                    : 0;
+                const incW = item.incoming > 0 ? Math.max(3, (item.incoming / maxChartStock) * barTrackW) : 0;
+                const xStart = labelW;
+                const dohTxt = item.doh !== null ? `${item.doh.toFixed(2)}d DOH` : 'No DRR';
 
-          <div className="divide-y divide-slate-200/80">
-            {analytics.regionChart.slice(0, 10).map((item) => {
-              const dsPct = (item.darkstore / maxChartStock) * 100;
-              const whPct = (item.warehouseAndTransit / maxChartStock) * 100;
-              const incPct = (item.incoming / maxChartStock) * 100;
-              return (
-                <div
-                  key={item.region}
-                  className="py-2.5 first:pt-1 last:pb-1 grid grid-cols-1 md:grid-cols-12 items-center gap-2"
-                >
-                  <div className="md:col-span-3 flex items-center justify-between md:block">
-                    <div className="text-xs font-bold text-[#1E3A8A]">{item.region}</div>
-                    <div className="text-[11px] text-slate-500 tabular-nums">
-                      DRR {item.drr.toFixed(2)}/d ·{' '}
-                      <span className="font-semibold text-[#0284C7]">
-                        {item.doh !== null ? `${item.doh.toFixed(1)}d DOH` : 'No DRR'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="md:col-span-7">
-                    <div className="w-full h-3.5 rounded-full bg-slate-200/70 overflow-hidden flex">
-                      {dsPct > 0 && (
-                        <div
-                          className="h-full bg-[#1D4ED8]"
-                          style={{ width: `${Math.max(1.5, dsPct)}%` }}
-                          title={`Darkstore: ${item.darkstore.toLocaleString('en-US')}`}
-                        />
-                      )}
-                      {whPct > 0 && (
-                        <div
-                          className="h-full bg-[#0891B2]"
-                          style={{ width: `${Math.max(1.5, whPct)}%` }}
-                          title={`Warehouse + Transit: ${item.warehouseAndTransit.toLocaleString('en-US')}`}
-                        />
-                      )}
-                      {incPct > 0 && (
-                        <div
-                          className="h-full bg-[#7DD3FC]"
-                          style={{ width: `${Math.max(1.5, incPct)}%` }}
-                          title={`Incoming: ${item.incoming.toLocaleString('en-US')}`}
-                        />
-                      )}
-                    </div>
-                  </div>
-                  <div className="md:col-span-2 text-right text-xs font-bold text-slate-800 tabular-nums">
-                    {item.sellable.toLocaleString('en-US')}{' '}
-                    <span className="text-[11px] font-normal text-[#0284C7]">
-                      (+{item.incoming.toLocaleString('en-US')})
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                return (
+                  <g key={item.region}>
+                    <line
+                      x1={0}
+                      y1={yTop + svgRowH - 2}
+                      x2={svgW}
+                      y2={yTop + svgRowH - 2}
+                      stroke="#E2E8F0"
+                      strokeWidth={1}
+                    />
+                    <text x={4} y={yTop + 13} fill="#1E3A8A" fontSize="11" fontWeight="700">
+                      {item.region.length > 24 ? `${item.region.slice(0, 22)}…` : item.region}
+                    </text>
+                    <text x={4} y={yTop + 26} fill="#64748B" fontSize="9.5">
+                      DRR {item.drr.toFixed(2)}/d · {dohTxt}
+                    </text>
+
+                    <rect
+                      x={xStart}
+                      y={yTop + 11}
+                      width={barTrackW}
+                      height={14}
+                      rx={7}
+                      fill="#E2E8F0"
+                    />
+                    {dsW > 0 && (
+                      <rect
+                        x={xStart}
+                        y={yTop + 11}
+                        width={dsW}
+                        height={14}
+                        rx={3}
+                        fill="#1D4ED8"
+                      />
+                    )}
+                    {whW > 0 && (
+                      <rect
+                        x={xStart + dsW}
+                        y={yTop + 11}
+                        width={whW}
+                        height={14}
+                        rx={2}
+                        fill="#0891B2"
+                      />
+                    )}
+                    {incW > 0 && (
+                      <rect
+                        x={xStart + dsW + whW}
+                        y={yTop + 11}
+                        width={incW}
+                        height={14}
+                        rx={3}
+                        fill="#7DD3FC"
+                      />
+                    )}
+
+                    <text
+                      x={svgW - 4}
+                      y={yTop + 19}
+                      textAnchor="end"
+                      dominantBaseline="middle"
+                      fill="#1E293B"
+                      fontSize="11"
+                      fontWeight="700"
+                    >
+                      {item.sellable.toLocaleString('en-US')} (+{item.incoming.toLocaleString('en-US')})
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+        </ChartExpandWrapper>
       )}
 
       {/* Region-Wise Summary Table */}
@@ -364,21 +513,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           <button
             type="button"
             className="btn-primary shrink-0"
-            onClick={async () => {
-              const bytes = await exportCompactMomWorkbook({
-                SKU_Cover_Mapping: analytics.skuMappingTable,
-                Region_Summary: analytics.regionSummaryTable,
-                Region_Product_Flat: analytics.flatHierarchyExportTable,
-                Variant_MRP_Audit:
-                  analytics.variantAuditTable.rows.length > 0
-                    ? analytics.variantAuditTable
-                    : null,
-              });
-              triggerExcelDownload(
-                bytes,
-                `Blinkit_Inventory_DRR_DOH_Report_${selectedMonth.replace(/ /g, '_')}.xlsx`
-              );
-            }}
+            onClick={handleRichInventoryExport}
           >
             <Download size={14} />
             <span>Download Complete Inventory Workbook (.xlsx)</span>
@@ -457,10 +592,10 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
       <div>
         <div className="mb-2">
           <h3 className="font-display text-base font-bold text-[#1E3A8A] m-0">
-            3. Product / SKU-Wise Inventory, DRR, DOH &amp; Velocity Mapping
+            3. Product / SKU-Wise Inventory, DRR, DOH &amp; Cover Status
           </h3>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Joined cleanly by Item ID so products with identical names or multiple MRPs never merge. Includes 30D sales, daily DRR, order rate, current &amp; incoming stock, DOH, stockout date, depletion status, and Fast/Slow velocity tier.
+            Joined cleanly per SKU &amp; MRP so products with identical names or multiple MRPs stay isolated — showing Total Sellable, Warehouse, Darkstore, Last 30 Days Sold, DRR, DOH (Days), Est. Stockout Date, and Status.
           </p>
         </div>
 
@@ -497,8 +632,8 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           <>
             <p className="text-xs text-slate-600 mb-3">
               Detected {analytics.variantAuditTable.rows.length} variant rows where either multiple
-              MRPs appeared under an Item ID in Sales or multiple Item IDs shared the same Item Name.
-              Stock &amp; DOH remain isolated by exact Item ID.
+              MRPs appeared under a product or multiple variants shared the same Item Name. Stock
+              &amp; DOH remain isolated per distinct SKU &amp; MRP.
             </p>
             <DataTable table={analytics.variantAuditTable} />
             <button
@@ -516,7 +651,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
           </>
         ) : (
           <p className="text-xs text-slate-600 m-0">
-            Every product in the current filter has a unique Item ID and single MRP mapping (no
+            Every product in the current filter has a unique SKU and single MRP mapping (no
             duplicate Item Names or split-MRP pricing detected).
           </p>
         )}

@@ -221,16 +221,16 @@ body {
 .tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 34px;
-  padding: 5px 10px;
+  gap: 4.5px;
+  min-height: 33px;
+  padding: 5px 8.5px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink);
   font-family: var(--font-arial);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 11.75px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -371,7 +371,8 @@ body {
 
 .data-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-family: var(--font-arial);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -392,7 +393,7 @@ body {
   white-space: nowrap;
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   user-select: text;
 }
 
@@ -404,12 +405,13 @@ body {
   text-align: center;
   vertical-align: middle;
   padding: 9px 12px;
+  height: 37px;
   border-bottom: 1px solid #1e40af;
   border-right: 1px solid #2563eb;
   white-space: nowrap;
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
   user-select: text;
 }
 
@@ -427,14 +429,40 @@ body {
   white-space: nowrap;
   position: sticky;
   top: 37px;
-  z-index: 2;
+  z-index: 3;
   user-select: text;
 }
 
 .data-sticky-col {
   position: sticky;
   left: 0;
-  z-index: 3;
+  z-index: 2;
+}
+
+thead th.data-sticky-col {
+  z-index: 5 !important;
+}
+
+.data-sticky-edge {
+  border-right: 1px solid var(--border-strong) !important;
+  box-shadow: 3px 0 6px -3px rgba(15, 23, 42, 0.14);
+}
+
+@media (min-width: 768px) {
+  .data-sticky-col-2 {
+    position: sticky;
+    left: var(--sticky-col2-left, 110px);
+    z-index: 2;
+  }
+
+  thead th.data-sticky-col-2 {
+    z-index: 5 !important;
+  }
+
+  .data-sticky-edge-md {
+    border-right: 1px solid var(--border-strong) !important;
+    box-shadow: 3px 0 6px -3px rgba(15, 23, 42, 0.14);
+  }
 }
 
 .data-td-index {
@@ -444,11 +472,15 @@ body {
   border-right: 1px solid var(--border-strong);
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  white-space: nowrap;
+  white-space: normal;
+  min-width: 110px;
+  max-width: 260px;
+  line-height: 1.35;
   user-select: text;
 }
 
 .data-td {
+  background: #ffffff;
   font-family: var(--font-arial);
   text-align: center;
   vertical-align: middle;
@@ -458,6 +490,20 @@ body {
   white-space: nowrap;
   color: var(--ink);
   user-select: text;
+}
+
+tbody td.data-sticky-col,
+tbody td.data-sticky-col-2 {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+@media (max-width: 767px) {
+  tbody td.data-sticky-col {
+    max-width: 190px;
+    white-space: normal;
+    line-height: 1.3;
+  }
 }
 
 .data-table tbody tr:hover td {

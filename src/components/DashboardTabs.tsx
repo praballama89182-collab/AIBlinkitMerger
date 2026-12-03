@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Calendar,
@@ -8,6 +8,7 @@ import {
   Package,
   Search,
   ShoppingBag,
+  Sparkles,
   Target,
   TrendingUp,
   X,
@@ -40,16 +41,23 @@ import {
   round2,
 } from '../utils/analytics';
 import {
+  captureSvgChartsInContainer,
   convertDataframeToExcelDownload,
   exportCompactMomWorkbook,
-  styleAndExportPivot,
+  exportRichSectionWorkbook,
   triggerExcelDownload,
 } from '../utils/excelExport';
 import { formatDateYmd } from '../utils/parsers';
 import { RankedHorizontalBarChart, TrendComboChart } from './BarTrendChart';
 import { DataTable } from './DataTable';
+import { GrowthMatrixTab } from './GrowthMatrixTab';
 import { InventoryCoverTab } from './InventoryCoverTab';
 import { PieChartCard } from './PieChartCard';
+
+export interface ActiveSubTabExportInfo {
+  label: string;
+  exportFn: () => Promise<void>;
+}
 
 interface DashboardTabsProps {
   adData: ParsedAdDataset | null;
@@ -62,6 +70,7 @@ interface DashboardTabsProps {
   mainTab: number;
   onMainTabChange: (tabIndex: number) => void;
   onTriggerInventoryUpload: () => void;
+  onActiveExportChange?: (info: ActiveSubTabExportInfo | null) => void;
 }
 
 export const DashboardTabs: React.FC<DashboardTabsProps> = ({
@@ -75,7 +84,16 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   mainTab,
   onMainTabChange,
   onTriggerInventoryUpload,
+  onActiveExportChange,
 }) => {
+  const panelRootRef = useRef<HTMLDivElement>(null);
+  const childExportRef = useRef<(() => Promise<void>) | null>(null);
+  const [hasChildExport, setHasChildExport] = useState(false);
+
+  const registerChildExport = useCallback((fn: (() => Promise<void>) | null) => {
+    childExportRef.current = fn;
+    setHasChildExport(Boolean(fn));
+  }, []);
   const finalDf = useMemo(() => adData?.finalDf ?? [], [adData]);
   const finalColumns = useMemo(() => adData?.columns ?? [], [adData]);
   const rawFilesDict = useMemo(() => adData?.rawFilesDict ?? {}, [adData]);
@@ -264,17 +282,563 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     { label: 'Ad & Campaign', icon: Target },
     { label: 'SKU & Insights', icon: ShoppingBag },
     { label: 'Inventory & Cover', icon: Package },
+    { label: 'Growth Matrix', icon: Sparkles },
   ];
 
+  // Unified rich export executor for the currently active mainTab + subTab
+  const executeRichActiveExport = useCallback(async () => {
+    // Tabs 7 (Inventory) & 8 (Growth Matrix) delegate to their rich registered exporters
+    if ((mainTab === 7 || mainTab === 8) && childExportRef.current) {
+      await childExportRef.current();
+      return;
+    }
+
+    const snapshots = await captureSvgChartsInContainer(panelRootRef.current);
+
+    if (mainTab === 0) {
+      if (rawSubTab === 0) {
+        if (!activeRawFile || !activeRawSheet || !rawFilesDict[activeRawFile]?.[activeRawSheet]) return;
+        const sheet = rawFilesDict[activeRawFile][activeRawSheet];
+        const bytes = await convertDataframeToExcelDownload(
+          sheet.columns,
+          sheet.rows,
+          activeRawSheet
+        );
+        triggerExcelDownload(bytes, `${stripFileExt(activeRawFile)}_${activeRawSheet}.xlsx`);
+        return;
+      }
+      if (rawSubTab === 1 && campCol) {
+        const adsFilteredRaw =
+          selAdsRawCampaign === 'All Campaigns'
+            ? finalDf
+            : finalDf.filter((r) => String((r as Record<string, any>)[campCol]) === selAdsRawCampaign);
+        const fAdSales = round2(adsFilteredRaw.reduce((s, r) => s + r._sales, 0));
+        const fAdSpends = round2(adsFilteredRaw.reduce((s, r) => s + r._budget_consumed, 0));
+        const fAdImp = Math.round(adsFilteredRaw.reduce((s, r) => s + r._impressions, 0));
+        const fAdRoas = fAdSpends > 0 ? round2(fAdSales / fAdSpends) : 0.0;
+        const previewCols = finalColumns.filter((c) => !c.startsWith('_'));
+        const bytes = await exportRichSectionWorkbook({
+          title: `Ads Raw Overview — ${selAdsRawCampaign}`,
+          kpis: [
+            { label: 'Filtered Ad Sales', value: Math.round(fAdSales) },
+            { label: 'Filtered Spends', value: Math.round(fAdSpends) },
+            { label: 'Filtered Ad ROAS', value: fAdRoas },
+            { label: 'Filtered Impressions', value: fAdImp },
+          ],
+          tables: {
+            Ads_Raw_Filtered: { kind: 'flat', columns: previewCols, rows: adsFilteredRaw },
+          },
+        });
+        triggerExcelDownload(
+          bytes,
+          `Ads_Raw_Filtered_${selAdsRawCampaign.replace(/ /g, '_').slice(0, 20)}.xlsx`
+        );
+        return;
+      }
+      if (rawSubTab === 2 && masterSalesDf.length > 0) {
+        const prodColName =
+          ['Item Name', 'Product Name', 'Product', 'item_name'].find((c) =>
+            salesColumns.includes(c)
+          ) ?? null;
+        const q = salesRawSyllable.trim().toLowerCase();
+        const salesFilteredRaw =
+          q && prodColName
+            ? masterSalesDf.filter((r) =>
+                String((r as Record<string, any>)[prodColName] ?? '').toLowerCase().includes(q)
+              )
+            : masterSalesDf;
+        const fSalesAmt = round2(salesFilteredRaw.reduce((s, r) => s + r._gross_amt, 0));
+        const fSalesQty = Math.round(salesFilteredRaw.reduce((s, r) => s + r._qty, 0));
+        const fSalesOrders = countOrders(salesFilteredRaw);
+        const fAov = fSalesOrders > 0 ? round2(fSalesAmt / fSalesOrders) : 0.0;
+        const previewCols = salesColumns.filter((c) => !c.startsWith('_'));
+        const bytes = await exportRichSectionWorkbook({
+          title: `Overall Sales Raw Overview${salesRawSyllable ? ` — "${salesRawSyllable}"` : ''}`,
+          kpis: [
+            { label: 'Filtered Sales Amount', value: Math.round(fSalesAmt) },
+            { label: 'Filtered Units Sold', value: fSalesQty },
+            { label: 'Filtered Total Orders', value: fSalesOrders },
+            { label: 'Filtered AOV', value: fAov },
+          ],
+          tables: {
+            Overall_Sales_Raw: { kind: 'flat', columns: previewCols, rows: salesFilteredRaw },
+          },
+        });
+        const suffix = salesRawSyllable.trim().replace(/ /g, '_').slice(0, 15) || 'All';
+        triggerExcelDownload(bytes, `Overall_Sales_Filtered_${suffix}.xlsx`);
+        return;
+      }
+    }
+
+    if (mainTab === 1) {
+      const trendMapCols = [
+        'PERIOD',
+        'SPENDS',
+        'AD SALES',
+        ...(hasSalesData ? ['OVERALL SALES'] : []),
+        'AD ROAS',
+        'ACOS',
+        ...(hasSalesData ? ['TACOS'] : []),
+        'AD ORDERS',
+        'IMPRESSIONS',
+      ];
+      const mapTrend = (pts: typeof monthlyTrendSeries) =>
+        pts.map((p) => ({
+          PERIOD: p.label,
+          SPENDS: Math.round(p.spends),
+          'AD SALES': Math.round(p.adSales),
+          ...(hasSalesData ? { 'OVERALL SALES': Math.round(p.overallSales) } : {}),
+          'AD ROAS': round2(p.adRoas),
+          ACOS: round2(p.acos),
+          ...(hasSalesData ? { TACOS: round2(p.tacos) } : {}),
+          'AD ORDERS': Math.round(p.orders),
+          IMPRESSIONS: Math.round(p.impressions),
+        }));
+
+      const mapBars = (bars: typeof topCampaignBars) =>
+        bars.map((b, idx) => ({
+          RANK: idx + 1,
+          ENTITY: b.label,
+          SPENDS: Math.round(b.spends),
+          'AD SALES': Math.round(b.sales),
+          'AD ROAS': round2(b.roas),
+        }));
+
+      const bytes = await exportRichSectionWorkbook({
+        title: `Trends & Visual Charts (${selectedMonth})`,
+        subtitle: `Includes Monthly Trajectory, Daily Trajectory (${activeTrendMonth}), Top Campaigns & Top Keywords`,
+        charts: [
+          {
+            sheetName: 'Monthly_Trend_Chart',
+            title: 'Monthly Performance Trend: Spends vs. Sales & Ad ROAS',
+            columns: trendMapCols,
+            rows: mapTrend(monthlyTrendSeries),
+            snapshot: snapshots[0] ?? null,
+          },
+          {
+            sheetName: `Daily_${activeTrendMonth || 'Trend'}`,
+            title: `Daily Trajectory — ${activeTrendMonth}`,
+            columns: trendMapCols,
+            rows: mapTrend(dailyTrendSeries),
+            snapshot: snapshots[1] ?? null,
+          },
+          {
+            sheetName: 'Top_Campaigns_Chart',
+            title: `Top 10 Campaigns by Spends (${selectedMonth})`,
+            columns: ['RANK', 'ENTITY', 'SPENDS', 'AD SALES', 'AD ROAS'],
+            rows: mapBars(topCampaignBars),
+            snapshot: snapshots[2] ?? null,
+          },
+          {
+            sheetName: 'Top_Keywords_Chart',
+            title: `Top 10 Keywords / Search Terms (${selectedMonth})`,
+            columns: ['RANK', 'ENTITY', 'SPENDS', 'AD SALES', 'AD ROAS'],
+            rows: mapBars(topKeywordBars),
+            snapshot: snapshots[3] ?? null,
+          },
+        ],
+      });
+      triggerExcelDownload(bytes, `Trends_and_Charts_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+      return;
+    }
+
+    if (mainTab === 2) {
+      if (compSubTab === 0) {
+        const msTable: FlatTable =
+          selMsMonth === 'All Months'
+            ? momTables.monthlySummary
+            : createMonthlySummaryDaywiseTable(finalDf, masterSalesDf, selMsMonth);
+        const sheetLabel =
+          selMsMonth === 'All Months' ? 'Monthly_Summary' : `Monthly_Summary_${selMsMonth}`;
+        const bytes = await exportRichSectionWorkbook({
+          title: `Monthly Summary (${selMsMonth})`,
+          tables: { [sheetLabel]: msTable },
+        });
+        triggerExcelDownload(bytes, `${sheetLabel}_Report.xlsx`);
+        return;
+      }
+      if (compSubTab === 1 && momTables.campMom) {
+        const bytes = await exportRichSectionWorkbook({
+          title: 'Campaign MoM Comparison',
+          tables: { Campaign_MoM: momTables.campMom },
+        });
+        triggerExcelDownload(bytes, 'Campaign_MoM_Comparison_Report.xlsx');
+        return;
+      }
+      if (compSubTab === 2 && momTables.adTypeMom) {
+        const bytes = await exportRichSectionWorkbook({
+          title: 'Ad Type MoM Comparison',
+          tables: { AdType_MoM: momTables.adTypeMom },
+        });
+        triggerExcelDownload(bytes, 'Ad_Type_MoM_Comparison_Report.xlsx');
+        return;
+      }
+      if (compSubTab === 3 && momTables.assetMom) {
+        const bytes = await exportRichSectionWorkbook({
+          title: 'Recommendation Asset MoM Comparison',
+          tables: { Asset_MoM: momTables.assetMom },
+        });
+        triggerExcelDownload(bytes, 'Asset_MoM_Comparison_Report.xlsx');
+        return;
+      }
+      if (compSubTab === 4 && kwCol) {
+        const activeMonths = effectiveKwMonths.length > 0 ? effectiveKwMonths : availableMonthsAsc;
+        let kwFiltered = finalDf.filter((r) => activeMonths.includes(r.Month));
+        if (effectiveKwStart || effectiveKwEnd) {
+          kwFiltered = kwFiltered.filter((r) => {
+            if (!r._date_dt) return false;
+            const dStr = formatDateYmd(r._date_dt);
+            if (!dStr) return false;
+            if (effectiveKwStart && dStr < effectiveKwStart) return false;
+            if (effectiveKwEnd && dStr > effectiveKwEnd) return false;
+            return true;
+          });
+        }
+        const kwQ = kwSearchQuery.trim().toLowerCase();
+        if (kwQ) {
+          kwFiltered = kwFiltered.filter((r) =>
+            String((r as Record<string, any>)[kwCol] ?? '').toLowerCase().includes(kwQ)
+          );
+        }
+        const kwPivot = kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
+        if (kwPivot) {
+          const bytes = await exportRichSectionWorkbook({
+            title: `Keyword MoM Comparison${kwQ ? ` (Filter: "${kwSearchQuery.trim()}")` : ''}`,
+            tables: { Keyword_MoM: kwPivot },
+          });
+          triggerExcelDownload(bytes, 'Keyword_MoM_Comparison_Report.xlsx');
+        }
+        return;
+      }
+      if (compSubTab === 5) {
+        const bytes = await exportRichSectionWorkbook({
+          title: 'Weekly MoM Comparison',
+          tables: { Weekly_MoM: momTables.weeklyMom },
+        });
+        triggerExcelDownload(bytes, 'Weekly_MoM_Comparison_Report.xlsx');
+        return;
+      }
+      if (compSubTab === 6) {
+        const bytes = await exportCompactMomWorkbook({
+          Monthly_Summary: momTables.monthlySummary,
+          Campaign_MoM: momTables.campMom,
+          AdType_MoM: momTables.adTypeMom,
+          Asset_MoM: momTables.assetMom,
+          Keyword_MoM: momTables.kwMom,
+          Weekly_MoM: momTables.weeklyMom,
+        });
+        triggerExcelDownload(bytes, 'All_MoM_Comparison_Tables_Compact.xlsx');
+        return;
+      }
+    }
+
+    if (mainTab === 3 && activeTrackerMonth) {
+      const dailyTable = createDailyTrackerTable(finalDf, masterSalesDf, activeTrackerMonth);
+      const aovCols = [
+        'Date',
+        'Spend',
+        'Orders',
+        'Sales',
+        'ACOS',
+        'ROAS',
+        'Qty Sold',
+        'OV Sales',
+        'T-ACOS',
+        'AOV',
+      ].filter((c) => dailyTable.columns.includes(c));
+      const exportDailyTable: FlatTable = {
+        kind: 'flat',
+        columns: aovCols,
+        rows: dailyTable.rows,
+      };
+      const bytes = await exportRichSectionWorkbook({
+        title: `Daily Tracker — ${activeTrackerMonth}`,
+        tables: { Daily_Tracker: exportDailyTable },
+      });
+      triggerExcelDownload(bytes, `Daily_Tracker_${activeTrackerMonth}.xlsx`);
+      return;
+    }
+
+    if (mainTab === 4 && regionCityData) {
+      const bytes = await exportRichSectionWorkbook({
+        title: `City & Region Performance (${selCityMonth} · ${selState})`,
+        kpis: [
+          { label: 'Gross Sales', value: Math.round(regionCityData.ovGeoSales) },
+          { label: 'Orders', value: regionCityData.ovGeoOrders },
+          { label: 'Units Sold', value: regionCityData.ovGeoUnits },
+          {
+            label: 'AOV (₹)',
+            value: round2(regionCityData.ovGeoAov),
+            note: `${regionCityData.ovGeoRegions} Regions`,
+          },
+        ],
+        visualSnapshots: snapshots,
+        tables: {
+          Region_Summary: regionCityData.regionSummaryTable,
+          Region_Product_MRP: regionCityData.flatExportTable,
+        },
+      });
+      triggerExcelDownload(
+        bytes,
+        `City_Region_Complete_${selCityMonth.replace(/ /g, '_')}.xlsx`
+      );
+      return;
+    }
+
+    if (mainTab === 5) {
+      if (drillSubTab === 0) {
+        const manualDf = adDrillDf.filter((r) => r._ad_bucket === 'Manual Ads');
+        const recDf = adDrillDf.filter((r) => r._ad_bucket === 'Recommendation Ads');
+        const otherDf = adDrillDf.filter(
+          (r) => r._ad_bucket !== 'Manual Ads' && r._ad_bucket !== 'Recommendation Ads'
+        );
+        const exportSheets: Record<string, FlatTable> = {};
+        if (manualDf.length > 0) exportSheets.Manual_Ads = computeAdPerfRows(manualDf, '_ad_bucket', 'AD TYPE');
+        if (recDf.length > 0) {
+          exportSheets.Recommendation_Overall = computeAdPerfRows(recDf, '_ad_bucket', 'AD TYPE');
+          exportSheets.Recommendation_Assets = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET');
+        }
+        if (otherDf.length > 0) exportSheets.Other_Ad_Types = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE');
+        const bytes = await exportRichSectionWorkbook({
+          title: `Ad Type Performance (${selectedMonth})`,
+          tables: exportSheets,
+        });
+        triggerExcelDownload(bytes, `Ad_Type_Performance_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+        return;
+      }
+      if (drillSubTab === 1 && campCol) {
+        const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME');
+        const campChoices = campOverviewTbl.rows
+          .map((r) => String(r['CAMPAIGN NAME']))
+          .filter((x) => x !== 'Grand Total');
+        const activeCamp = campChoices.includes(selDrillCamp) ? selDrillCamp : campChoices[0] || '';
+        const cSub = activeCamp
+          ? adDrillDf.filter((r) => String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp)
+          : [];
+        const kwExpTbl =
+          kwCol && cSub.length > 0
+            ? computeAdPerfRows(cSub, kwCol, 'KEYWORD')
+            : { kind: 'flat' as const, columns: [], rows: [] };
+        const cRecSub = cSub.filter((r) => r._ad_bucket === 'Recommendation Ads');
+        const cAssetTbl =
+          cRecSub.length > 0
+            ? computeAdPerfRows(cRecSub, 'Asset_Clean', 'ASSET')
+            : { kind: 'flat' as const, columns: [], rows: [] };
+        const drillSheets: Record<string, FlatTable> = {
+          Campaign_Overview: campOverviewTbl,
+        };
+        if (kwCol && kwExpTbl.rows.length > 0) drillSheets.Campaign_Keywords = kwExpTbl;
+        if (cRecSub.length > 0 && cAssetTbl.rows.length > 0) drillSheets.Campaign_Rec_Assets = cAssetTbl;
+        const bytes = await exportRichSectionWorkbook({
+          title: `Campaign Drilldown — ${activeCamp}`,
+          tables: drillSheets,
+        });
+        triggerExcelDownload(
+          bytes,
+          `Campaign_Drilldown_${activeCamp.replace(/ /g, '_').slice(0, 25)}.xlsx`
+        );
+        return;
+      }
+    }
+
+    if (mainTab === 6) {
+      if (insightsSubTab === 0) {
+        const bytes = await exportRichSectionWorkbook({
+          title: `SKU / Product Sales Leaderboard (${selectedMonth})`,
+          tables: { SKU_Leaderboard: skuTable },
+        });
+        triggerExcelDownload(bytes, `SKU_Leaderboard_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+        return;
+      }
+      if (insightsSubTab === 1) {
+        const bytes = await exportRichSectionWorkbook({
+          title: `Category Performance Matrix (${selectedMonth})`,
+          tables: {
+            Sales_Category_Matrix: categoryTables.salesCategoryTable,
+            Ad_Category_Matrix: categoryTables.adCategoryTable,
+          },
+        });
+        triggerExcelDownload(bytes, `Category_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+        return;
+      }
+      if (insightsSubTab === 2) {
+        const chartRows = dowAnalysis.chartPoints.map((p) => ({
+          DAY: p.label,
+          SPENDS: Math.round(p.spends),
+          'AD SALES': Math.round(p.adSales),
+          ...(hasSalesData ? { 'OVERALL SALES': Math.round(p.overallSales) } : {}),
+          'AD ROAS': round2(p.adRoas),
+          ACOS: round2(p.acos),
+          ...(hasSalesData ? { TACOS: round2(p.tacos) } : {}),
+        }));
+        const bytes = await exportRichSectionWorkbook({
+          title: `Day-of-Week Pacing (${selectedMonth})`,
+          charts: [
+            {
+              sheetName: 'Weekday_Curve_Chart',
+              title: `Weekday Performance Curve — ${selectedMonth}`,
+              columns: Object.keys(chartRows[0] ?? {}),
+              rows: chartRows,
+              snapshot: snapshots[0] ?? null,
+            },
+          ],
+          tables: { Day_of_Week_Analysis: dowAnalysis.table },
+        });
+        triggerExcelDownload(bytes, `Day_of_Week_Analysis_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+        return;
+      }
+      if (insightsSubTab === 3) {
+        const bytes = await exportRichSectionWorkbook({
+          title: `Efficiency Diagnostics (${selectedMonth})`,
+          kpis: [
+            {
+              label: 'Zero-Sales Ad Spend Waste',
+              value: Math.round(efficiencyDiagnostics.totalWastedSpend),
+              note: `${efficiencyDiagnostics.wasteRatioPct.toFixed(2)}% of total spend`,
+            },
+          ],
+          tables: {
+            Zero_Sales_Waste: efficiencyDiagnostics.wasteTable,
+            Top_ROAS_Winners: efficiencyDiagnostics.winnersTable,
+          },
+        });
+        triggerExcelDownload(
+          bytes,
+          `Efficiency_Diagnostics_${selectedMonth.replace(/ /g, '_')}.xlsx`
+        );
+      }
+    }
+  }, [
+    mainTab,
+    rawSubTab,
+    activeRawFile,
+    activeRawSheet,
+    rawFilesDict,
+    campCol,
+    selAdsRawCampaign,
+    finalDf,
+    finalColumns,
+    masterSalesDf,
+    salesColumns,
+    salesRawSyllable,
+    hasSalesData,
+    selectedMonth,
+    activeTrendMonth,
+    monthlyTrendSeries,
+    dailyTrendSeries,
+    topCampaignBars,
+    topKeywordBars,
+    compSubTab,
+    selMsMonth,
+    momTables,
+    kwCol,
+    effectiveKwMonths,
+    availableMonthsAsc,
+    effectiveKwStart,
+    effectiveKwEnd,
+    kwSearchQuery,
+    activeTrackerMonth,
+    regionCityData,
+    selCityMonth,
+    selState,
+    drillSubTab,
+    adDrillDf,
+    selDrillCamp,
+    insightsSubTab,
+    skuTable,
+    categoryTables,
+    dowAnalysis,
+    efficiencyDiagnostics,
+  ]);
+
+  const latestExportRef = useRef(executeRichActiveExport);
+  latestExportRef.current = executeRichActiveExport;
+
+  const activeSubTabLabel = useMemo(() => {
+    if (mainTab === 0) {
+      return rawSubTab === 0
+        ? `Raw File (${activeRawSheet || 'Sheet'})`
+        : rawSubTab === 1
+          ? 'Ads Raw Overview'
+          : 'Sales Raw Overview';
+    }
+    if (mainTab === 1) return 'Trends & Charts';
+    if (mainTab === 2) {
+      const names = [
+        'Monthly Summary',
+        'Campaign Comparison',
+        'Ad Type Comparison',
+        'Asset Comparison',
+        'Keyword Comparison',
+        'Weekly Comparison',
+        'All MoM Tables',
+      ];
+      return names[compSubTab] || 'MoM Tables';
+    }
+    if (mainTab === 3) return 'Daily Tracker';
+    if (mainTab === 4) return 'City & Region';
+    if (mainTab === 5) return drillSubTab === 0 ? 'Ad Type Performance' : 'Campaign Drilldown';
+    if (mainTab === 6) {
+      const names = [
+        'SKU Leaderboard',
+        'Category Matrix',
+        'Day-of-Week Analysis',
+        'Efficiency Diagnostics',
+      ];
+      return names[insightsSubTab] || 'SKU & Insights';
+    }
+    if (mainTab === 7) return 'Inventory & Cover';
+    return 'Growth Matrix';
+  }, [mainTab, rawSubTab, activeRawSheet, compSubTab, drillSubTab, insightsSubTab]);
+
+  const canExportActiveSubTab = useMemo(() => {
+    if (mainTab === 0) {
+      if (rawSubTab === 0) return Boolean(activeRawFile && activeRawSheet && rawFilesDict[activeRawFile]?.[activeRawSheet]);
+      if (rawSubTab === 1) return hasAdData;
+      return masterSalesDf.length > 0;
+    }
+    if (mainTab === 1) return hasAdData || hasSalesData;
+    if (mainTab === 2) return hasAdData;
+    if (mainTab === 3) return hasSalesData;
+    if (mainTab === 4) return Boolean(hasSalesData && regionCityData);
+    if (mainTab === 5) return hasAdData;
+    if (mainTab === 6) return hasAdData || hasSalesData;
+    if (mainTab === 7 || mainTab === 8) return hasChildExport;
+    return false;
+  }, [
+    mainTab,
+    rawSubTab,
+    activeRawFile,
+    activeRawSheet,
+    rawFilesDict,
+    hasAdData,
+    masterSalesDf.length,
+    hasSalesData,
+    regionCityData,
+    hasChildExport,
+  ]);
+
+  useEffect(() => {
+    if (!onActiveExportChange) return;
+    if (!canExportActiveSubTab) {
+      onActiveExportChange(null);
+      return;
+    }
+    onActiveExportChange({
+      label: activeSubTabLabel,
+      exportFn: () => latestExportRef.current(),
+    });
+  }, [onActiveExportChange, canExportActiveSubTab, activeSubTabLabel]);
+
   return (
-    <div className="surface-panel p-5">
+    <div ref={panelRootRef} className="surface-panel p-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
         <div>
           <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
             Analytics &amp; Performance Breakdown
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            All metrics, charts, and tables render in Arial and support direct copy-paste or bordered Excel export.
+            All metrics, charts, and tables render in Arial and support direct copy-paste, pinch-zoom &amp; multi-sheet Excel export.
           </p>
         </div>
       </div>
@@ -476,17 +1040,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={async () => {
-                    const bytes = await convertDataframeToExcelDownload(
-                      previewCols,
-                      adsFilteredRaw,
-                      'Ads_Raw_Filtered'
-                    );
-                    triggerExcelDownload(
-                      bytes,
-                      `Ads_Raw_Filtered_${selAdsRawCampaign.replace(/ /g, '_').slice(0, 20)}.xlsx`
-                    );
-                  }}
+                  onClick={executeRichActiveExport}
                 >
                   <Download size={14} />
                   <span>Download Filtered Ads Raw Data (.xlsx)</span>
@@ -572,15 +1126,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={async () => {
-                    const bytes = await convertDataframeToExcelDownload(
-                      previewCols,
-                      salesFilteredRaw,
-                      'Overall_Sales_Raw_Filtered'
-                    );
-                    const suffix = salesRawSyllable.trim().replace(/ /g, '_').slice(0, 15) || 'All';
-                    triggerExcelDownload(bytes, `Overall_Sales_Filtered_${suffix}.xlsx`);
-                  }}
+                  onClick={executeRichActiveExport}
                 >
                   <Download size={14} />
                   <span>Download Filtered Sales Raw Data (.xlsx)</span>
@@ -658,6 +1204,17 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               items={topKeywordBars}
             />
           </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={executeRichActiveExport}
+            >
+              <Download size={14} />
+              <span>Download Trends &amp; Visual Charts Workbook (.xlsx)</span>
+            </button>
+          </div>
             </>
           )}
         </div>
@@ -692,8 +1249,6 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               selMsMonth === 'All Months'
                 ? momTables.monthlySummary
                 : createMonthlySummaryDaywiseTable(finalDf, masterSalesDf, selMsMonth);
-            const sheetLabel =
-              selMsMonth === 'All Months' ? 'Monthly_Summary' : `Monthly_Summary_${selMsMonth}`;
 
             return (
               <div className="tab-panel-animate">
@@ -723,10 +1278,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(msTable, sheetLabel);
-                        triggerExcelDownload(bytes, `${sheetLabel}_Report.xlsx`);
-                      }}
+                      onClick={executeRichActiveExport}
                     >
                       <Download size={14} />
                       <span>Download Monthly Summary Table (.xlsx)</span>
@@ -754,10 +1306,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={async () => {
-                      const bytes = await styleAndExportPivot(momTables.campMom!, 'Campaign_MoM');
-                      triggerExcelDownload(bytes, 'Campaign_MoM_Comparison_Report.xlsx');
-                    }}
+                    onClick={executeRichActiveExport}
                   >
                     <Download size={14} />
                     <span>Download Campaign Comparison Table (.xlsx)</span>
@@ -780,10 +1329,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={async () => {
-                      const bytes = await styleAndExportPivot(momTables.adTypeMom!, 'AdType_MoM');
-                      triggerExcelDownload(bytes, 'Ad_Type_MoM_Comparison_Report.xlsx');
-                    }}
+                    onClick={executeRichActiveExport}
                   >
                     <Download size={14} />
                     <span>Download Ad Type Comparison Table (.xlsx)</span>
@@ -806,10 +1352,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={async () => {
-                      const bytes = await styleAndExportPivot(momTables.assetMom!, 'Asset_MoM');
-                      triggerExcelDownload(bytes, 'Asset_MoM_Comparison_Report.xlsx');
-                    }}
+                    onClick={executeRichActiveExport}
                   >
                     <Download size={14} />
                     <span>Download Asset Comparison Table (.xlsx)</span>
@@ -951,10 +1494,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(kwPivot, 'Keyword_MoM');
-                        triggerExcelDownload(bytes, 'Keyword_MoM_Comparison_Report.xlsx');
-                      }}
+                      onClick={executeRichActiveExport}
                     >
                       <Download size={14} />
                       <span>Download Keyword Comparison Table (.xlsx)</span>
@@ -978,10 +1518,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={async () => {
-                      const bytes = await styleAndExportPivot(momTables.weeklyMom, 'Weekly_MoM');
-                      triggerExcelDownload(bytes, 'Weekly_MoM_Comparison_Report.xlsx');
-                    }}
+                    onClick={executeRichActiveExport}
                   >
                     <Download size={14} />
                     <span>Download Weekly Comparison Table (.xlsx)</span>
@@ -1052,33 +1589,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 if (dailyTable.rows.length === 0) {
                   return <div className="notice-info">No sales data available for the selected month.</div>;
                 }
-                const aovCols = [
-                  'Date',
-                  'Spend',
-                  'Orders',
-                  'Sales',
-                  'ACOS',
-                  'ROAS',
-                  'Qty Sold',
-                  'OV Sales',
-                  'T-ACOS',
-                  'AOV',
-                ].filter((c) => dailyTable.columns.includes(c));
-                const exportDailyTable: FlatTable = {
-                  kind: 'flat',
-                  columns: aovCols,
-                  rows: dailyTable.rows,
-                };
                 return (
                   <>
                     <DataTable table={dailyTable} />
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(exportDailyTable, 'Daily_Tracker');
-                        triggerExcelDownload(bytes, `Daily_Tracker_${activeTrackerMonth}.xlsx`);
-                      }}
+                      onClick={executeRichActiveExport}
                     >
                       <Download size={14} />
                       <span>Download Daily Tracker Table (.xlsx)</span>
@@ -1173,12 +1690,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               <div className="mb-6">
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-secondary"
                   onClick={async () => {
-                    const bytes = await styleAndExportPivot(
-                      regionCityData.regionSummaryTable,
-                      'Region_Summary'
-                    );
+                    const bytes = await exportRichSectionWorkbook({
+                      title: `Region Summary (${selCityMonth})`,
+                      tables: { Region_Summary: regionCityData.regionSummaryTable },
+                    });
                     triggerExcelDownload(
                       bytes,
                       `Region_Summary_${selCityMonth.replace(/ /g, '_')}.xlsx`
@@ -1198,12 +1715,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 <div className="mb-6">
                   <button
                     type="button"
-                    className="btn-primary"
+                    className="btn-secondary"
                     onClick={async () => {
-                      const bytes = await styleAndExportPivot(
-                        regionCityData.flatExportTable,
-                        'Region_Product_MRP'
-                      );
+                      const bytes = await exportRichSectionWorkbook({
+                        title: `Region -> Product -> MRP (${selCityMonth})`,
+                        tables: { Region_Product_MRP: regionCityData.flatExportTable },
+                      });
                       triggerExcelDownload(
                         bytes,
                         `Region_Product_MRP_${selCityMonth.replace(/ /g, '_')}.xlsx`
@@ -1277,6 +1794,17 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   </div>
                 </div>
               )}
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={executeRichActiveExport}
+                >
+                  <Download size={14} />
+                  <span>Download Complete City &amp; Region Workbook (KPIs + Charts + Tables) (.xlsx)</span>
+                </button>
+              </div>
             </>
           ) : (
             <div className="notice-info">Please upload a Sales Report to view Region Level Overview.</div>
@@ -1531,13 +2059,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 </div>
                 {hasSalesData && (
                   <div className="w-full sm:w-72">
-                    <label className="form-label">Filter Product or Item ID</label>
+                    <label className="form-label">Filter Product Name or MRP</label>
                     <input
                       type="text"
                       className="form-input"
                       value={skuSearchQuery}
                       onChange={(e) => setSkuSearchQuery(e.target.value)}
-                      placeholder="Search product name or ID..."
+                      placeholder="Search product name or MRP..."
                     />
                   </div>
                 )}
@@ -1550,13 +2078,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(skuTable, 'SKU_Leaderboard');
-                        triggerExcelDownload(
-                          bytes,
-                          `SKU_Leaderboard_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                        );
-                      }}
+                      onClick={executeRichActiveExport}
                     >
                       <Download size={14} />
                       <span>Download SKU Leaderboard (.xlsx)</span>
@@ -1580,26 +2102,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   Sales Category Contribution ({selectedMonth})
                 </h3>
                 {categoryTables.salesCategoryTable.rows.length > 0 ? (
-                  <>
-                    <DataTable table={categoryTables.salesCategoryTable} />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(
-                          categoryTables.salesCategoryTable,
-                          'Sales_Category_Matrix'
-                        );
-                        triggerExcelDownload(
-                          bytes,
-                          `Sales_Category_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                        );
-                      }}
-                    >
-                      <Download size={14} />
-                      <span>Download Sales Category Matrix (.xlsx)</span>
-                    </button>
-                  </>
+                  <DataTable table={categoryTables.salesCategoryTable} />
                 ) : (
                   <div className="notice-info">
                     No category column detected in uploaded Sales Reports for {selectedMonth}.
@@ -1612,32 +2115,27 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   Ad Category &amp; Sub-Category Performance ({selectedMonth})
                 </h3>
                 {categoryTables.adCategoryTable.rows.length > 0 ? (
-                  <>
-                    <DataTable table={categoryTables.adCategoryTable} />
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={async () => {
-                        const bytes = await styleAndExportPivot(
-                          categoryTables.adCategoryTable,
-                          'Ad_Category_Matrix'
-                        );
-                        triggerExcelDownload(
-                          bytes,
-                          `Ad_Category_Matrix_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                        );
-                      }}
-                    >
-                      <Download size={14} />
-                      <span>Download Ad Category Matrix (.xlsx)</span>
-                    </button>
-                  </>
+                  <DataTable table={categoryTables.adCategoryTable} />
                 ) : (
                   <div className="notice-info">
                     No Category column found in the uploaded Ad Campaign Reports.
                   </div>
                 )}
               </div>
+
+              {(categoryTables.salesCategoryTable.rows.length > 0 ||
+                categoryTables.adCategoryTable.rows.length > 0) && (
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={executeRichActiveExport}
+                  >
+                    <Download size={14} />
+                    <span>Download Complete Category Matrix (.xlsx)</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1660,16 +2158,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               <button
                 type="button"
                 className="btn-primary"
-                onClick={async () => {
-                  const bytes = await styleAndExportPivot(dowAnalysis.table, 'Day_of_Week_Analysis');
-                  triggerExcelDownload(
-                    bytes,
-                    `Day_of_Week_Analysis_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                  );
-                }}
+                onClick={executeRichActiveExport}
               >
                 <Download size={14} />
-                <span>Download Day-of-Week Analysis (.xlsx)</span>
+                <span>Download Day-of-Week Chart &amp; Table (.xlsx)</span>
               </button>
             </div>
           )}
@@ -1718,20 +2210,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={async () => {
-                    const diagSheets: Record<string, FlatTable> = {};
-                    if (efficiencyDiagnostics.wasteTable.rows.length > 0) {
-                      diagSheets.Zero_Sales_Waste = efficiencyDiagnostics.wasteTable;
-                    }
-                    if (efficiencyDiagnostics.winnersTable.rows.length > 0) {
-                      diagSheets.Top_ROAS_Winners = efficiencyDiagnostics.winnersTable;
-                    }
-                    const bytes = await exportCompactMomWorkbook(diagSheets);
-                    triggerExcelDownload(
-                      bytes,
-                      `Efficiency_Diagnostics_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                    );
-                  }}
+                  onClick={executeRichActiveExport}
                 >
                   <Download size={14} />
                   <span>Download Efficiency Diagnostics (.xlsx)</span>
@@ -1750,6 +2229,19 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           selectedMonth={selectedMonth}
           hasSalesData={hasSalesData}
           onTriggerInventoryUpload={onTriggerInventoryUpload}
+          onRegisterExport={registerChildExport}
+        />
+      )}
+
+      {/* TAB 8: GROWTH MATRIX (AD x STOCK x HALO) */}
+      {mainTab === 8 && (
+        <GrowthMatrixTab
+          adRows={finalDf}
+          adColumns={finalColumns}
+          salesData={salesData}
+          inventoryData={inventoryData}
+          selectedMonth={selectedMonth}
+          onRegisterExport={registerChildExport}
         />
       )}
     </div>

@@ -285,7 +285,31 @@ export const DataTable: React.FC<DataTableProps> = ({
   } | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const col0ThRef = useRef<HTMLTableCellElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const [stickyCol2Left, setStickyCol2Left] = useState<number>(110);
+
+  const freezeTwoCols =
+    table.kind === 'flat' &&
+    table.columns.length >= 2 &&
+    /^(item|product|sku)\s*id$/i.test(table.columns[0].trim()) &&
+    /^(item|product)\s*name$/i.test(table.columns[1].trim());
+
+  useEffect(() => {
+    if (!freezeTwoCols || !col0ThRef.current) return;
+    const el = col0ThRef.current;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setStickyCol2Left(Math.round(w));
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [freezeTwoCols, table]);
 
   const activeSort = useMemo<SortConfig | null>(() => {
     if (!sortConfig || !table) return null;
@@ -767,7 +791,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                 <th
                   rowSpan={2}
                   onClick={() => handleHeaderSort('__index__')}
-                  className="data-th-primary data-sticky-col data-th-sortable"
+                  className="data-th-primary data-sticky-col data-sticky-edge data-th-sortable"
                   style={{ textAlign: 'left' }}
                   title="Click to sort column (Largest to Smallest)"
                 >
@@ -818,7 +842,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                       data-c={0}
                       onMouseDown={(e) => handleCellMouseDown(rIdx, 0, e)}
                       onMouseEnter={() => handleCellMouseEnter(rIdx, 0)}
-                      className={`data-sticky-col data-td-index ${
+                      className={`data-sticky-col data-sticky-edge data-td-index ${
                         isGrandTotal ? 'data-row-total' : ''
                       } ${indexSelected ? 'data-td-selected' : ''}`}
                       style={{ textAlign: 'left', fontWeight: isGrandTotal ? 700 : 600 }}
@@ -858,22 +882,39 @@ export const DataTable: React.FC<DataTableProps> = ({
       {renderToolbar(sortedFlatRows.length)}
 
       <div className="data-table-wrap">
-        <table ref={tableRef} className="data-table">
+        <table
+          ref={tableRef}
+          className="data-table"
+          style={
+            freezeTwoCols
+              ? ({ '--sticky-col2-left': `${stickyCol2Left}px` } as React.CSSProperties)
+              : undefined
+          }
+        >
           <thead>
             <tr>
               {table.columns.map((col, idx) => {
                 const dir = activeSort?.key === col ? activeSort.dir : null;
+                const isSticky1 = idx === 0;
+                const isSticky2 = freezeTwoCols && idx === 1;
+                const stickyClasses = isSticky1
+                  ? `data-sticky-col ${freezeTwoCols ? '' : 'data-sticky-edge'}`
+                  : isSticky2
+                  ? 'data-sticky-col-2 data-sticky-edge-md'
+                  : '';
+                const leftAligned = isSticky1 || isSticky2;
                 return (
                   <th
                     key={col}
+                    ref={isSticky1 ? col0ThRef : undefined}
                     onClick={() => handleHeaderSort(col)}
-                    className="data-th data-th-sortable"
-                    style={idx === 0 && highlightRegionRows ? { textAlign: 'left' } : undefined}
+                    className={`data-th data-th-sortable ${stickyClasses}`}
+                    style={leftAligned ? { textAlign: 'left' } : undefined}
                     title={`Sort ${col} (Largest to Smallest)`}
                   >
                     <span
                       className={`inline-flex items-center gap-1 ${
-                        idx === 0 && highlightRegionRows ? 'justify-start' : 'justify-center'
+                        leftAligned ? 'justify-start' : 'justify-center'
                       }`}
                     >
                       <span>{col}</span>
@@ -890,21 +931,40 @@ export const DataTable: React.FC<DataTableProps> = ({
               const isTotal = isFlatTotalRow(row, firstCol);
 
               let rowClass = '';
-              let firstCellExtra: React.CSSProperties = {};
+              let firstCellExtra: React.CSSProperties = {
+                textAlign: 'left',
+                fontWeight: isTotal ? 700 : 600,
+              };
               if (highlightRegionRows) {
+                const wrapBase: React.CSSProperties = {
+                  textAlign: 'left',
+                  minWidth: '200px',
+                  maxWidth: '295px',
+                  whiteSpace: 'normal',
+                  lineHeight: 1.35,
+                };
                 if (firstVal.startsWith('📍')) {
                   rowClass = 'data-row-region';
-                  firstCellExtra = { textAlign: 'left', fontWeight: 700 };
+                  firstCellExtra = { ...wrapBase, fontWeight: 700 };
                 } else if (firstVal.startsWith('🏙️')) {
                   rowClass = 'data-row-city';
-                  firstCellExtra = { textAlign: 'left', fontWeight: 650 };
+                  firstCellExtra = { ...wrapBase, fontWeight: 650, paddingLeft: '20px' };
                 } else if (isTotal) {
                   rowClass = 'data-row-total';
-                  firstCellExtra = { textAlign: 'left', fontWeight: 700 };
+                  firstCellExtra = { ...wrapBase, fontWeight: 700 };
                 } else if (firstVal.startsWith('▸')) {
-                  firstCellExtra = { textAlign: 'left', fontWeight: 600, color: '#0F172A' };
+                  firstCellExtra = {
+                    ...wrapBase,
+                    fontWeight: 600,
+                    color: '#0F172A',
+                    paddingLeft: '30px',
+                  };
                 } else if (firstVal.startsWith('•')) {
-                  firstCellExtra = { textAlign: 'left', color: '#475569' };
+                  firstCellExtra = {
+                    ...wrapBase,
+                    color: '#475569',
+                    paddingLeft: '36px',
+                  };
                 }
               } else if (isTotal) {
                 rowClass = 'data-row-total';
@@ -914,6 +974,25 @@ export const DataTable: React.FC<DataTableProps> = ({
                 <tr key={rIdx} className={rowClass}>
                   {table.columns.map((col, cIdx) => {
                     const isSel = selectedCells.has(cellKey(rIdx, cIdx));
+                    const isSticky1 = cIdx === 0;
+                    const isSticky2 = freezeTwoCols && cIdx === 1;
+                    const stickyClasses = isSticky1
+                      ? `data-sticky-col ${freezeTwoCols ? '' : 'data-sticky-edge'}`
+                      : isSticky2
+                      ? 'data-sticky-col-2 data-sticky-edge-md'
+                      : '';
+                    const cellStyle: React.CSSProperties | undefined = isSticky1
+                      ? firstCellExtra
+                      : isSticky2
+                      ? {
+                          textAlign: 'left',
+                          fontWeight: isTotal ? 700 : 600,
+                          minWidth: '180px',
+                          maxWidth: '260px',
+                          whiteSpace: 'normal',
+                          lineHeight: 1.35,
+                        }
+                      : undefined;
                     return (
                       <td
                         key={col}
@@ -921,8 +1000,10 @@ export const DataTable: React.FC<DataTableProps> = ({
                         data-c={cIdx}
                         onMouseDown={(e) => handleCellMouseDown(rIdx, cIdx, e)}
                         onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                        className={`data-td tabular-nums ${isSel ? 'data-td-selected' : ''}`}
-                        style={cIdx === 0 ? firstCellExtra : undefined}
+                        className={`data-td tabular-nums ${stickyClasses} ${
+                          isSel ? 'data-td-selected' : ''
+                        }`}
+                        style={cellStyle}
                       >
                         {formatDashboardValue(row[col], col)}
                       </td>

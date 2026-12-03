@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, FileSpreadsheet, Upload } from 'lucide-react';
-import { DashboardTabs } from './components/DashboardTabs';
+import { type ActiveSubTabExportInfo, DashboardTabs } from './components/DashboardTabs';
 import { copyTextSafe } from './components/DataTable';
 import { CompactUploadGroup, SingleInventoryUploadCard } from './components/FileUploadSlot';
 import { Header, type NavSection } from './components/Header';
@@ -30,6 +30,9 @@ export function App() {
   const [isParsing, setIsParsing] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>('All Months');
   const [isExportingMaster, setIsExportingMaster] = useState(false);
+  const [isExportingSubTab, setIsExportingSubTab] = useState(false);
+  const [activeSubTabExport, setActiveSubTabExport] =
+    useState<ActiveSubTabExportInfo | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>('uploads');
@@ -271,6 +274,16 @@ export function App() {
     }
   };
 
+  const handleActiveSubTabExport = useCallback(async () => {
+    if (!activeSubTabExport) return;
+    setIsExportingSubTab(true);
+    try {
+      await activeSubTabExport.exportFn();
+    } finally {
+      setIsExportingSubTab(false);
+    }
+  }, [activeSubTabExport]);
+
   const handleCopySummary = async () => {
     const lines = [
       `Blinkit Merger 2026 — Summary (${effectiveSelectedMonth})`,
@@ -318,6 +331,9 @@ export function App() {
     } else if (section === 'inventory') {
       setMainTab(7);
       analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (section === 'matrix') {
+      setMainTab(8);
+      analyticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
@@ -327,6 +343,7 @@ export function App() {
     else if (idx === 2) setActiveNav('mom');
     else if (idx === 6) setActiveNav('insights');
     else if (idx === 7) setActiveNav('inventory');
+    else if (idx === 8) setActiveNav('matrix');
     else setActiveNav('overview');
   };
 
@@ -606,38 +623,58 @@ export function App() {
                 mainTab={mainTab}
                 onMainTabChange={handleMainTabChange}
                 onTriggerInventoryUpload={() => inventoryInputRef.current?.click()}
+                onActiveExportChange={setActiveSubTabExport}
               />
             </section>
 
-            {/* Consolidated Master Workbook Export Section */}
-            {hasAnalyzedData && (
-              <section
-                ref={exportSectionRef}
-                className="surface-panel p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-              >
-                <div>
-                  <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
-                    Consolidated Master Workbook &amp; Dumps
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
-                    Included sheets: {masterSheets.map((s) => s.sheetName).join(' · ')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn-primary shrink-0"
-                  disabled={isExportingMaster}
-                  onClick={handleMasterExport}
-                >
-                  <Download size={15} />
-                  <span>
-                    {isExportingMaster
-                      ? 'Preparing Workbook...'
-                      : 'Download Consolidated Master Workbook (.xlsx)'}
-                  </span>
-                </button>
-              </section>
-            )}
+            {/* Bottom Workbook Exports: Consolidated Master & Active Sub-Tab */}
+            <section
+              ref={exportSectionRef}
+              className="surface-panel p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+            >
+              <div className="max-w-2xl">
+                <h2 className="font-display text-lg font-bold text-[#1E3A8A] m-0">
+                  Exports &amp; Workbooks
+                </h2>
+                <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
+                  {hasAnalyzedData
+                    ? `Consolidated Master sheets: ${masterSheets.map((s) => s.sheetName).join(' · ')}`
+                    : 'Download the active tab workbook containing all displayed KPIs, chart snapshots, and formatted tables.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                {activeSubTabExport && (
+                  <button
+                    type="button"
+                    className="btn-accent"
+                    disabled={isExportingSubTab}
+                    onClick={handleActiveSubTabExport}
+                  >
+                    <Download size={15} />
+                    <span>
+                      {isExportingSubTab
+                        ? 'Preparing Sub-Tab...'
+                        : `Download ${activeSubTabExport.label} (.xlsx)`}
+                    </span>
+                  </button>
+                )}
+                {hasAnalyzedData && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={isExportingMaster}
+                    onClick={handleMasterExport}
+                  >
+                    <Download size={15} />
+                    <span>
+                      {isExportingMaster
+                        ? 'Preparing Workbook...'
+                        : 'Download Consolidated Master Workbook (.xlsx)'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </section>
           </>
         ) : uploadedAdFiles.length > 0 && !isParsing ? (
           <div className="notice-info">
