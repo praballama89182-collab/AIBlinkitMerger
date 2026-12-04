@@ -1,5 +1,5 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
-import { computeMoMRoasTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import { computeMoMRoasTrend, computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
 import { isInvalidKeywordValue } from './keywordCannibalization';
 import { formatDateYmd } from './parsers';
 
@@ -14,6 +14,8 @@ export interface CampaignKeywordChild {
   adSales: number;
   adRoas: number;
   roasTrend: RoasTrendMeta | null;
+  salesTrend?: RoasTrendMeta | null;
+  ordersTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -32,6 +34,8 @@ export interface CampaignKeywordsEntry {
   adSales: number;
   adRoas: number;
   roasTrend: RoasTrendMeta | null;
+  salesTrend?: RoasTrendMeta | null;
+  ordersTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -155,7 +159,7 @@ export function buildCampaignKeywordsAnalytics(params: {
     adOrders: number;
     mvpSum: number;
     mvpCount: number;
-    monthStats: Map<string, { spends: number; sales: number }>;
+    monthStats: Map<string, { spends: number; sales: number; orders: number }>;
   }
 
   interface KwAcc extends AccStats {
@@ -205,9 +209,10 @@ export function buildCampaignKeywordsAnalytics(params: {
       totMvpCount += 1;
     }
     if (hasMultiMonth && r.Month) {
-      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
       cAcc.spends += r._budget_consumed;
       cAcc.sales += r._sales;
+      cAcc.orders += r._orders;
       cb.monthStats.set(r.Month, cAcc);
     }
     cb.displayCounts.set(campLabel, (cb.displayCounts.get(campLabel) ?? 0) + r._budget_consumed + 0.01);
@@ -241,9 +246,10 @@ export function buildCampaignKeywordsAnalytics(params: {
           kb.mvpCount += 1;
         }
         if (hasMultiMonth && r.Month) {
-          const kAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+          const kAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
           kAcc.spends += r._budget_consumed;
           kAcc.sales += r._sales;
+          kAcc.orders += r._orders;
           kb.monthStats.set(r.Month, kAcc);
         }
         kb.displayCounts.set(rawKw, (kb.displayCounts.get(rawKw) ?? 0) + r._budget_consumed + 0.01);
@@ -296,6 +302,11 @@ export function buildCampaignKeywordsAnalytics(params: {
         const kAvgMvp = kb.mvpCount > 0 ? round2(kb.mvpSum / kb.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((kSpends / totSpends) * 100) : 0;
 
+        const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
+        const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
+        const prevKb = hasMultiMonth ? kb.monthStats.get(prevM) : undefined;
+        const currKb = hasMultiMonth ? kb.monthStats.get(currM) : undefined;
+
         return {
           key: kwKey,
           keyword: pickBest(kb.displayCounts, kwKey),
@@ -307,6 +318,14 @@ export function buildCampaignKeywordsAnalytics(params: {
           adSales: kSales,
           adRoas: kRoas,
           roasTrend: hasMultiMonth ? computeMoMRoasTrend(kb.monthStats, scopedMonths) : null,
+          salesTrend:
+            hasMultiMonth && prevKb && currKb
+              ? computeValueTrend(prevKb.sales, currKb.sales, prevM, currM)
+              : null,
+          ordersTrend:
+            hasMultiMonth && prevKb && currKb
+              ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
+              : null,
           adOrders: kOrds,
           acos: kAcos,
           avgMvp: kAvgMvp,
@@ -315,6 +334,11 @@ export function buildCampaignKeywordsAnalytics(params: {
         };
       })
       .sort((a, b) => b.spends - a.spends || b.adSales - a.adSales);
+
+    const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
+    const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
+    const prevCb = hasMultiMonth ? cb.monthStats.get(prevM) : undefined;
+    const currCb = hasMultiMonth ? cb.monthStats.get(currM) : undefined;
 
     entries.push({
       key,
@@ -327,6 +351,14 @@ export function buildCampaignKeywordsAnalytics(params: {
       adSales: totSales,
       adRoas: totRoas,
       roasTrend: hasMultiMonth ? computeMoMRoasTrend(cb.monthStats, scopedMonths) : null,
+      salesTrend:
+        hasMultiMonth && prevCb && currCb
+          ? computeValueTrend(prevCb.sales, currCb.sales, prevM, currM)
+          : null,
+      ordersTrend:
+        hasMultiMonth && prevCb && currCb
+          ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
+          : null,
       adOrders: totOrds,
       acos: totAcos,
       avgMvp: totAvgMvp,
@@ -391,13 +423,13 @@ export function buildCampaignKeywordsAnalytics(params: {
       'KEYWORDS',
       'IMPRESSIONS',
       'SPENDS',
+      'AVG MVP',
       'CPM',
       'ATC',
       'AD ORDERS',
       'AD SALES',
       'AD ROAS',
       'ACOS',
-      'AVG MVP',
     ],
     rows: summaryRows,
   };
@@ -413,13 +445,13 @@ export function buildCampaignKeywordsAnalytics(params: {
         'SPEND SHARE %': kw.spendSharePct,
         IMPRESSIONS: kw.impressions,
         SPENDS: kw.spends,
+        'AVG MVP': kw.avgMvp ?? '—',
         CPM: kw.cpm,
         ATC: kw.atc,
         'AD ORDERS': kw.adOrders,
         'AD SALES': kw.adSales,
         'AD ROAS': kw.adRoas,
         ACOS: kw.acos,
-        'AVG MVP': kw.avgMvp ?? '—',
       });
     }
   }
@@ -434,13 +466,13 @@ export function buildCampaignKeywordsAnalytics(params: {
       'SPEND SHARE %',
       'IMPRESSIONS',
       'SPENDS',
+      'AVG MVP',
       'CPM',
       'ATC',
       'AD ORDERS',
       'AD SALES',
       'AD ROAS',
       'ACOS',
-      'AVG MVP',
     ],
     rows: flatRows,
   };

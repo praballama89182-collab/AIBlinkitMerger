@@ -2,9 +2,10 @@ import type {
   DataRow,
   FlatTable,
   InventoryRow,
+  RoasTrendMeta,
   SalesRow,
 } from '../types/analytics';
-import { round2 } from './analytics';
+import { computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
 import { normalizeIdString } from './parsers';
 
 export type DrrBasis = 'sales' | 'inv30' | 'inv7';
@@ -36,6 +37,8 @@ export interface InventoryCoverSummary {
   totalSalesGross: number;
   totalSalesUnits: number;
   totalSalesOrders: number;
+  salesTotalTrend?: RoasTrendMeta | null;
+  unitsTotalTrend?: RoasTrendMeta | null;
   overallReportSalesGross: number;
   overallReportSalesUnits: number;
   salesSpanDays: number;
@@ -674,6 +677,32 @@ export function buildInventoryCoverAnalytics(params: {
   }
   const overallReportSalesGross = round2(filteredSales.reduce((s, r) => s + (r._gross_amt || 0), 0));
   const overallReportSalesUnits = Math.round(filteredSales.reduce((s, r) => s + (r._qty || 0), 0));
+
+  let salesTotalTrend: RoasTrendMeta | null = null;
+  let unitsTotalTrend: RoasTrendMeta | null = null;
+  if (hasSalesData && selectedMonth === 'All Months') {
+    const sMonths = getCalendarMonthsAsc(filteredSales);
+    if (sMonths.length >= 2) {
+      const prevM = sMonths[sMonths.length - 2];
+      const currM = sMonths[sMonths.length - 1];
+      let prevSales = 0;
+      let currSales = 0;
+      let prevUnits = 0;
+      let currUnits = 0;
+      for (const r of filteredSales) {
+        if (r.Month === prevM) {
+          prevSales += r._gross_amt || 0;
+          prevUnits += r._qty || 0;
+        } else if (r.Month === currM) {
+          currSales += r._gross_amt || 0;
+          currUnits += r._qty || 0;
+        }
+      }
+      salesTotalTrend = computeValueTrend(prevSales, currSales, prevM, currM);
+      unitsTotalTrend = computeValueTrend(prevUnits, currUnits, prevM, currM, true);
+    }
+  }
+
   const overallDrr = round2(computedSkus.reduce((s, x) => s + x.activeDrr, 0));
   const overallOrderRate = round2(totalSalesOrders / salesSpanDays);
   const overallDoh = overallDrr > 0 ? round2(totalSellable / overallDrr) : null;
@@ -1184,6 +1213,8 @@ export function buildInventoryCoverAnalytics(params: {
     totalSalesGross,
     totalSalesUnits,
     totalSalesOrders,
+    salesTotalTrend,
+    unitsTotalTrend,
     overallReportSalesGross,
     overallReportSalesUnits,
     salesSpanDays,

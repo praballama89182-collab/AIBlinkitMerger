@@ -4,12 +4,19 @@ import { type ActiveSubTabExportInfo, DashboardTabs } from './components/Dashboa
 import { copyTextSafe } from './components/DataTable';
 import { CompactUploadGroup, SingleInventoryUploadCard } from './components/FileUploadSlot';
 import { Header, type NavSection } from './components/Header';
+import { RoasTrendIndicator } from './components/RoasTrendIndicator';
 import type {
   ParsedAdDataset,
   ParsedInventoryDataset,
   ParsedSalesDataset,
+  RoasTrendMeta,
 } from './types/analytics';
-import { buildMasterWorkbookSheets, getCalendarMonthsAsc, round2 } from './utils/analytics';
+import {
+  buildMasterWorkbookSheets,
+  computeValueTrend,
+  getCalendarMonthsAsc,
+  round2,
+} from './utils/analytics';
 import { exportMultiSheetWorkbook, triggerExcelDownload } from './utils/excelExport';
 import { parseAdFiles, parseInventoryFile, parseSalesFiles } from './utils/parsers';
 
@@ -163,6 +170,42 @@ export function App() {
     const totalAdSpends = round2(filteredDf.reduce((s, r) => s + r._budget_consumed, 0));
     const overallAdRoas = totalAdSpends > 0 ? round2(totalAdSales / totalAdSpends) : 0.0;
 
+    let adSalesTrend: RoasTrendMeta | null = null;
+    let adRoasTrend: RoasTrendMeta | null = null;
+    let overallSalesTrend: RoasTrendMeta | null = null;
+
+    if (effectiveSelectedMonth === 'All Months') {
+      const adMonths = getCalendarMonthsAsc(filteredDf);
+      if (adMonths.length >= 2) {
+        const prevM = adMonths[adMonths.length - 2];
+        const currM = adMonths[adMonths.length - 1];
+        const prevAd = filteredDf.filter((r) => r.Month === prevM);
+        const currAd = filteredDf.filter((r) => r.Month === currM);
+        const pSales = prevAd.reduce((s, r) => s + r._sales, 0);
+        const cSales = currAd.reduce((s, r) => s + r._sales, 0);
+        const pSpends = prevAd.reduce((s, r) => s + r._budget_consumed, 0);
+        const cSpends = currAd.reduce((s, r) => s + r._budget_consumed, 0);
+        adSalesTrend = computeValueTrend(pSales, cSales, prevM, currM);
+        if (pSpends > 0 && cSpends > 0) {
+          adRoasTrend = computeValueTrend(pSales / pSpends, cSales / cSpends, prevM, currM);
+        }
+      }
+      if (hasSalesData) {
+        const sMonths = getCalendarMonthsAsc(salesData.masterSalesDf);
+        if (sMonths.length >= 2) {
+          const prevM = sMonths[sMonths.length - 2];
+          const currM = sMonths[sMonths.length - 1];
+          const pOv = salesData.masterSalesDf
+            .filter((r) => r.Month === prevM)
+            .reduce((s, r) => s + r._gross_amt, 0);
+          const cOv = salesData.masterSalesDf
+            .filter((r) => r.Month === currM)
+            .reduce((s, r) => s + r._gross_amt, 0);
+          overallSalesTrend = computeValueTrend(pOv, cOv, prevM, currM);
+        }
+      }
+    }
+
     if (hasSalesData) {
       const fSales =
         effectiveSelectedMonth === 'All Months'
@@ -180,6 +223,9 @@ export function App() {
         totalOverallSales,
         overallTacos,
         overallTroas,
+        adSalesTrend,
+        adRoasTrend,
+        overallSalesTrend,
       };
     }
 
@@ -190,6 +236,9 @@ export function App() {
       totalOverallSales: 0,
       overallTacos: 0,
       overallTroas: 0,
+      adSalesTrend,
+      adRoasTrend,
+      overallSalesTrend: null,
     };
   }, [filteredDf, hasSalesData, salesData.masterSalesDf, effectiveSelectedMonth]);
 
@@ -625,21 +674,26 @@ export function App() {
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                   <div className="kpi-card">
                     <div className="kpi-label">Ad Sales</div>
-                    <div className="kpi-value">
-                      ₹{Math.round(kpis.totalAdSales).toLocaleString('en-US')}
+                    <div className="kpi-value inline-flex items-center">
+                      <span>₹{Math.round(kpis.totalAdSales).toLocaleString('en-US')}</span>
+                      <RoasTrendIndicator trend={kpis.adSalesTrend} />
                     </div>
                     <div className="kpi-hint">Direct + Indirect</div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Overall Sales</div>
-                    <div className="kpi-value">
-                      ₹{Math.round(kpis.totalOverallSales).toLocaleString('en-US')}
+                    <div className="kpi-value inline-flex items-center">
+                      <span>₹{Math.round(kpis.totalOverallSales).toLocaleString('en-US')}</span>
+                      <RoasTrendIndicator trend={kpis.overallSalesTrend} />
                     </div>
                     <div className="kpi-hint">Gross bill amount</div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Ad ROAS</div>
-                    <div className="kpi-value text-[#0891B2]">{kpis.overallAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0891B2] inline-flex items-center">
+                      <span>{kpis.overallAdRoas.toFixed(2)}x</span>
+                      <RoasTrendIndicator trend={kpis.adRoasTrend} />
+                    </div>
                     <div className="kpi-hint">Ad sales / Spends</div>
                   </div>
                   <div className="kpi-card">
@@ -664,8 +718,9 @@ export function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="kpi-card">
                     <div className="kpi-label">Ad Sales</div>
-                    <div className="kpi-value">
-                      ₹{Math.round(kpis.totalAdSales).toLocaleString('en-US')}
+                    <div className="kpi-value inline-flex items-center">
+                      <span>₹{Math.round(kpis.totalAdSales).toLocaleString('en-US')}</span>
+                      <RoasTrendIndicator trend={kpis.adSalesTrend} />
                     </div>
                     <div className="kpi-hint">Direct + Indirect</div>
                   </div>
@@ -678,7 +733,10 @@ export function App() {
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Ad ROAS</div>
-                    <div className="kpi-value text-[#0891B2]">{kpis.overallAdRoas.toFixed(2)}x</div>
+                    <div className="kpi-value text-[#0891B2] inline-flex items-center">
+                      <span>{kpis.overallAdRoas.toFixed(2)}x</span>
+                      <RoasTrendIndicator trend={kpis.adRoasTrend} />
+                    </div>
                     <div className="kpi-hint">Ad sales / Spends</div>
                   </div>
                 </div>

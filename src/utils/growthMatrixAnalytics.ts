@@ -3,13 +3,10 @@ import type {
   DataRow,
   FlatTable,
   InventoryRow,
+  RoasTrendMeta,
   SalesRow,
 } from '../types/analytics';
-import { getCalendarMonthsAsc, round2 } from './analytics';
-import {
-  buildKeywordCannibalizationAnalytics,
-  type KeywordCannibalizationAnalytics,
-} from './keywordCannibalization';
+import { computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
 
 export interface HaloMonthlyPoint {
   month: string;
@@ -48,7 +45,6 @@ export interface GrowthMatrixAnalytics {
   haloTable: FlatTable;
   regionalGapPoints: RegionalGapPoint[];
   regionalGapTable: FlatTable;
-  cannibalization: KeywordCannibalizationAnalytics;
 }
 
 const STATE_ABBR_MAP: Record<string, string> = {
@@ -104,13 +100,12 @@ function findColCI(cols: string[], candidates: string[]): string | null {
 
 export function buildGrowthMatrixAnalytics(params: {
   adRows: AdRow[];
-  adColumns: string[];
   salesRows: SalesRow[];
   salesColumns: string[];
   inventoryRows: InventoryRow[];
   selectedMonth: string;
 }): GrowthMatrixAnalytics {
-  const { adRows, adColumns, salesRows, salesColumns, inventoryRows, selectedMonth } = params;
+  const { adRows, salesRows, salesColumns, inventoryRows, selectedMonth } = params;
 
   const hasAdData = adRows.length > 0;
   const hasSalesData = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
@@ -201,6 +196,52 @@ export function buildGrowthMatrixAnalytics(params: {
     });
   }
 
+  const haloRoasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  if (haloMonthlyPoints.length >= 2) {
+    for (let i = 1; i < haloMonthlyPoints.length; i++) {
+      const prev = haloMonthlyPoints[i - 1];
+      const curr = haloMonthlyPoints[i];
+      const cellTrends: Record<string, RoasTrendMeta> = {};
+      const adSalesT = computeValueTrend(prev.adSales, curr.adSales, prev.month, curr.month);
+      if (adSalesT) cellTrends['AD SALES'] = adSalesT;
+      if (hasSalesData) {
+        const ovSalesT = computeValueTrend(prev.overallSales, curr.overallSales, prev.month, curr.month);
+        if (ovSalesT) cellTrends['OVERALL SALES'] = ovSalesT;
+      }
+      if (prev.adSpends > 0 && curr.adSpends > 0) {
+        const dAd = round2(curr.adRoas - prev.adRoas);
+        if (dAd !== 0) {
+          cellTrends['AD ROAS'] = {
+            dir: dAd > 0 ? 'up' : 'down',
+            prevRoas: prev.adRoas,
+            currRoas: curr.adRoas,
+            delta: dAd,
+            prevMonth: prev.month,
+            currMonth: curr.month,
+            pctChange: prev.adRoas > 0 ? round2(((curr.adRoas - prev.adRoas) / prev.adRoas) * 100) : null,
+          };
+        }
+        if (hasSalesData && prev.overallSales > 0 && curr.overallSales > 0) {
+          const dBl = round2(curr.blendedRoas - prev.blendedRoas);
+          if (dBl !== 0) {
+            cellTrends['BLENDED ROAS'] = {
+              dir: dBl > 0 ? 'up' : 'down',
+              prevRoas: prev.blendedRoas,
+              currRoas: curr.blendedRoas,
+              delta: dBl,
+              prevMonth: prev.month,
+              currMonth: curr.month,
+              pctChange: prev.blendedRoas > 0 ? round2(((curr.blendedRoas - prev.blendedRoas) / prev.blendedRoas) * 100) : null,
+            };
+          }
+        }
+      }
+      if (Object.keys(cellTrends).length > 0) {
+        haloRoasTrends[curr.month] = cellTrends;
+      }
+    }
+  }
+
   const haloTable: FlatTable = {
     kind: 'flat',
     columns: [
@@ -216,6 +257,7 @@ export function buildGrowthMatrixAnalytics(params: {
       'HALO RATIO',
     ],
     rows: haloTableRows,
+    ...(Object.keys(haloRoasTrends).length > 0 ? { roasTrends: haloRoasTrends } : {}),
   };
 
   // 2. Regional Demand vs Stock Allocation Gap
@@ -250,6 +292,20 @@ export function buildGrowthMatrixAnalytics(params: {
     b.units30d += inv.unitsSold30d;
   }
 
+  const salesMonthsAsc =
+    selectedMonth === 'All Months' && hasSalesData ? getCalendarMonthsAsc(filteredSales) : [];
+  const hasRegMultiMonth = salesMonthsAsc.length >= 2 && Boolean(stateCol);
+  const regPrevM = hasRegMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 2] : '';
+  const regCurrM = hasRegMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 1] : '';
+  const regMonthPairs = new Map<
+    string,
+    { prevSales: number; currSales: number; prevUnits: number; currUnits: number }
+  >();
+  let regGtPrevSales = 0;
+  let regGtCurrSales = 0;
+  let regGtPrevUnits = 0;
+  let regGtCurrUnits = 0;
+
   if (stateCol) {
     for (const sr of filteredSales) {
       const reg = normalizeStateLabel(String(sr[stateCol] ?? ''));
@@ -259,6 +315,29 @@ export function buildGrowthMatrixAnalytics(params: {
       const b = regMap.get(reg)!;
       b.salesGross += sr._gross_amt;
       b.salesUnits += sr._qty;
+
+      if (hasRegMultiMonth && sr.Month) {
+        if (sr.Month === regPrevM || sr.Month === regCurrM) {
+          const p = regMonthPairs.get(reg) ?? {
+            prevSales: 0,
+            currSales: 0,
+            prevUnits: 0,
+            currUnits: 0,
+          };
+          if (sr.Month === regPrevM) {
+            p.prevSales += sr._gross_amt;
+            p.prevUnits += sr._qty;
+            regGtPrevSales += sr._gross_amt;
+            regGtPrevUnits += sr._qty;
+          } else {
+            p.currSales += sr._gross_amt;
+            p.currUnits += sr._qty;
+            regGtCurrSales += sr._gross_amt;
+            regGtCurrUnits += sr._qty;
+          }
+          regMonthPairs.set(reg, p);
+        }
+      }
     }
   }
 
@@ -304,21 +383,36 @@ export function buildGrowthMatrixAnalytics(params: {
     (r) => Math.abs(r.gapPct) >= 8
   ).length;
 
-  const regionalGapRows: DataRow[] = regionalGapPoints.map((r) => ({
-    REGION: r.region,
-    'TOTAL SELLABLE': r.sellable,
-    'STOCK SHARE %': r.stockSharePct,
-    'SALES REVENUE (₹)': r.salesGross,
-    'DEMAND SHARE %': r.demandSharePct,
-    'ALLOCATION GAP %': r.gapPct,
-    'LAST 30 DAYS SOLD': r.units30d,
-    'REGIONAL DOH': r.regionalDoh ?? '—',
-    'REBALANCE ACTION': r.action,
-  }));
+  const regionalGapTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  const regionalGapRows: DataRow[] = regionalGapPoints.map((r) => {
+    if (hasRegMultiMonth) {
+      const pair = regMonthPairs.get(r.region);
+      if (pair) {
+        const tMap: Record<string, RoasTrendMeta> = {};
+        const sT = computeValueTrend(pair.prevSales, pair.currSales, regPrevM, regCurrM);
+        if (sT) tMap['SALES REVENUE (₹)'] = sT;
+        const uT = computeValueTrend(pair.prevUnits, pair.currUnits, regPrevM, regCurrM, true);
+        if (uT) tMap['LAST 30 DAYS SOLD'] = uT;
+        if (Object.keys(tMap).length > 0) regionalGapTrends[r.region] = tMap;
+      }
+    }
+    return {
+      REGION: r.region,
+      'TOTAL SELLABLE': r.sellable,
+      'STOCK SHARE %': r.stockSharePct,
+      'SALES REVENUE (₹)': r.salesGross,
+      'DEMAND SHARE %': r.demandSharePct,
+      'ALLOCATION GAP %': r.gapPct,
+      'LAST 30 DAYS SOLD': r.units30d,
+      'REGIONAL DOH': r.regionalDoh ?? '—',
+      'REBALANCE ACTION': r.action,
+    };
+  });
 
   if (regionalGapRows.length > 0) {
+    const gtLabel = `Grand Total (${regionalGapRows.length} Regions)`;
     regionalGapRows.push({
-      REGION: `Grand Total (${regionalGapRows.length} Regions)`,
+      REGION: gtLabel,
       'TOTAL SELLABLE': Math.round(totalRegSellable),
       'STOCK SHARE %': totalRegSellable > 0 ? 100 : 0,
       'SALES REVENUE (₹)': round2(totalRegSales),
@@ -328,6 +422,14 @@ export function buildGrowthMatrixAnalytics(params: {
       'REGIONAL DOH': '—',
       'REBALANCE ACTION': `${imbalancedRegionCount} Imbalanced Regions`,
     });
+    if (hasRegMultiMonth) {
+      const gtT: Record<string, RoasTrendMeta> = {};
+      const gtS = computeValueTrend(regGtPrevSales, regGtCurrSales, regPrevM, regCurrM);
+      if (gtS) gtT['SALES REVENUE (₹)'] = gtS;
+      const gtU = computeValueTrend(regGtPrevUnits, regGtCurrUnits, regPrevM, regCurrM, true);
+      if (gtU) gtT['LAST 30 DAYS SOLD'] = gtU;
+      if (Object.keys(gtT).length > 0) regionalGapTrends[gtLabel] = gtT;
+    }
   }
 
   const regionalGapTable: FlatTable = {
@@ -344,14 +446,8 @@ export function buildGrowthMatrixAnalytics(params: {
       'REBALANCE ACTION',
     ],
     rows: regionalGapRows,
+    ...(Object.keys(regionalGapTrends).length > 0 ? { roasTrends: regionalGapTrends } : {}),
   };
-
-  // 3. Keyword Cannibalization & Campaign Overlap
-  const cannibalization = buildKeywordCannibalizationAnalytics({
-    adRows,
-    adColumns,
-    selectedMonth,
-  });
 
   return {
     hasAdData,
@@ -365,6 +461,5 @@ export function buildGrowthMatrixAnalytics(params: {
     haloTable,
     regionalGapPoints,
     regionalGapTable,
-    cannibalization,
   };
 }

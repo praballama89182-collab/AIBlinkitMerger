@@ -54,13 +54,13 @@ const COLUMNS: Array<{ key: SortKey; label: string }> = [
   { key: 'keywordCount', label: 'KEYWORDS / SHARE' },
   { key: 'impressions', label: 'IMPRESSIONS' },
   { key: 'spends', label: 'SPENDS (₹)' },
+  { key: 'avgMvp', label: 'AVG MVP' },
   { key: 'cpm', label: 'CPM (₹)' },
   { key: 'atc', label: 'ATC' },
   { key: 'adOrders', label: 'AD ORDERS' },
   { key: 'adSales', label: 'AD SALES (₹)' },
   { key: 'adRoas', label: 'AD ROAS' },
   { key: 'acos', label: 'ACOS' },
-  { key: 'avgMvp', label: 'AVG MVP' },
 ];
 
 interface RenderedRow {
@@ -219,59 +219,61 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
   }, []);
 
   const getCellText = useCallback((row: RenderedRow, colIdx: number): string => {
+    const colKey = COLUMNS[colIdx]?.key;
+    if (!colKey) return '';
     if (row.kind === 'parent') {
       const e = row.entry;
-      switch (colIdx) {
-        case 0:
+      switch (colKey) {
+        case 'campaign':
           return stripUiSigns(e.campaign);
-        case 1:
+        case 'keywordCount':
           return `${e.keywordCount} ${e.keywordCount === 1 ? 'Keyword' : 'Keywords'}`;
-        case 2:
+        case 'impressions':
           return e.impressions.toLocaleString('en-US');
-        case 3:
+        case 'spends':
           return e.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 4:
-          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 5:
-          return e.atc.toLocaleString('en-US');
-        case 6:
-          return e.adOrders.toLocaleString('en-US');
-        case 7:
-          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 8:
-          return e.adRoas.toFixed(2);
-        case 9:
-          return `${e.acos.toFixed(2)}%`;
-        case 10:
+        case 'avgMvp':
           return e.avgMvp !== null ? e.avgMvp.toFixed(2) : '—';
+        case 'cpm':
+          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        case 'atc':
+          return e.atc.toLocaleString('en-US');
+        case 'adOrders':
+          return e.adOrders.toLocaleString('en-US');
+        case 'adSales':
+          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        case 'adRoas':
+          return e.adRoas.toFixed(2);
+        case 'acos':
+          return `${e.acos.toFixed(2)}%`;
         default:
           return '';
       }
     }
     const k = row.child!;
-    switch (colIdx) {
-      case 0:
+    switch (colKey) {
+      case 'campaign':
         return stripUiSigns(k.keyword);
-      case 1:
+      case 'keywordCount':
         return `${k.spendSharePct.toFixed(2)}% Spend Share · ${k.matchType}`;
-      case 2:
+      case 'impressions':
         return k.impressions.toLocaleString('en-US');
-      case 3:
+      case 'spends':
         return k.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 4:
-        return k.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 5:
-        return k.atc.toLocaleString('en-US');
-      case 6:
-        return k.adOrders.toLocaleString('en-US');
-      case 7:
-        return k.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 8:
-        return k.adRoas.toFixed(2);
-      case 9:
-        return `${k.acos.toFixed(2)}%`;
-      case 10:
+      case 'avgMvp':
         return k.avgMvp !== null ? k.avgMvp.toFixed(2) : '—';
+      case 'cpm':
+        return k.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      case 'atc':
+        return k.atc.toLocaleString('en-US');
+      case 'adOrders':
+        return k.adOrders.toLocaleString('en-US');
+      case 'adSales':
+        return k.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      case 'adRoas':
+        return k.adRoas.toFixed(2);
+      case 'acos':
+        return `${k.acos.toFixed(2)}%`;
       default:
         return '';
     }
@@ -881,6 +883,8 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                             <span className="inline-flex items-center justify-center">
                               <span>{getCellText(rItem, cIdx)}</span>
                               {col.key === 'adRoas' && <RoasTrendIndicator trend={e.roasTrend} />}
+                              {col.key === 'adSales' && <RoasTrendIndicator trend={e.salesTrend} />}
+                              {col.key === 'adOrders' && <RoasTrendIndicator trend={e.ordersTrend} />}
                             </span>
                           </td>
                         );
@@ -952,6 +956,8 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                           <span className="inline-flex items-center justify-center">
                             <span>{getCellText(rItem, cIdx)}</span>
                             {col.key === 'adRoas' && <RoasTrendIndicator trend={k.roasTrend} />}
+                            {col.key === 'adSales' && <RoasTrendIndicator trend={k.salesTrend} />}
+                            {col.key === 'adOrders' && <RoasTrendIndicator trend={k.ordersTrend} />}
                           </span>
                         </td>
                       );

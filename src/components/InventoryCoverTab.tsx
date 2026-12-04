@@ -5,6 +5,7 @@ import type {
   ParsedInventoryDataset,
   ParsedSalesDataset,
 } from '../types/analytics';
+import { getCalendarMonthsAsc } from '../utils/analytics';
 import {
   buildInventoryCoverAnalytics,
   type DrrBasis,
@@ -19,11 +20,11 @@ import {
 } from '../utils/excelExport';
 import { ChartExpandWrapper } from './ChartExpandWrapper';
 import { DataTable } from './DataTable';
+import { RoasTrendIndicator } from './RoasTrendIndicator';
 
 interface InventoryCoverTabProps {
   inventoryData: ParsedInventoryDataset | null;
   salesData: ParsedSalesDataset;
-  selectedMonth: string;
   hasSalesData: boolean;
   onTriggerInventoryUpload: () => void;
   onRegisterExport?: (fn: (() => Promise<void>) | null) => void;
@@ -32,11 +33,11 @@ interface InventoryCoverTabProps {
 export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
   inventoryData,
   salesData,
-  selectedMonth,
   hasSalesData,
   onTriggerInventoryUpload,
   onRegisterExport,
 }) => {
+  const [invMonth, setInvMonth] = useState<string>('All Months');
   const [drrBasis, setDrrBasis] = useState<DrrBasis>('sales');
   const [regionMode, setRegionMode] = useState<RegionGroupingMode>('state');
   const [hierarchyMode, setHierarchyMode] = useState<HierarchyViewMode>('region_product');
@@ -46,6 +47,12 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
   const rootRef = useRef<HTMLDivElement>(null);
 
   const hasInv = Boolean(inventoryData && inventoryData.rows.length > 0);
+  const salesMonths = useMemo(
+    () => (hasSalesData ? getCalendarMonthsAsc(salesData.masterSalesDf) : []),
+    [hasSalesData, salesData.masterSalesDf]
+  );
+  const activeInvMonth =
+    invMonth === 'All Months' || salesMonths.includes(invMonth) ? invMonth : 'All Months';
 
   const analytics = useMemo(() => {
     if (!hasInv || !inventoryData) return null;
@@ -55,7 +62,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
       inventoryRows: inventoryData.rows,
       salesRows: salesData.masterSalesDf,
       salesColumns: salesData.columns,
-      selectedMonth,
+      selectedMonth: activeInvMonth,
       drrBasis,
       regionMode,
       hierarchyMode,
@@ -68,7 +75,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     inventoryData,
     salesData.masterSalesDf,
     salesData.columns,
-    selectedMonth,
+    activeInvMonth,
     drrBasis,
     regionMode,
     hierarchyMode,
@@ -91,7 +98,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     }));
 
     const bytes = await exportRichSectionWorkbook({
-      title: `Inventory & Stock Cover Report (${selectedMonth})`,
+      title: `Inventory & Stock Cover Report (${activeInvMonth})`,
       subtitle: `Region Mode: ${regionMode.toUpperCase()} · Filter: ${regionFilter} · Reorder Target: ${targetCoverDays}d`,
       kpis: [
         {
@@ -119,7 +126,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
                     : analytics.overallReportSalesGross
                 )
               : 'Upload Sales File',
-          note: hasSalesData ? `${analytics.totalSalesOrders} Orders (${selectedMonth})` : '',
+          note: hasSalesData ? `${analytics.totalSalesOrders} Orders (${activeInvMonth})` : '',
         },
         {
           label: 'Units Total Sold',
@@ -169,9 +176,9 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
 
     triggerExcelDownload(
       bytes,
-      `Inventory_Cover_${selectedMonth.replace(/ /g, '_')}.xlsx`
+      `Inventory_Cover_${activeInvMonth.replace(/[^a-zA-Z0-9_-]+/g, '_')}.xlsx`
     );
-  }, [analytics, selectedMonth, regionMode, regionFilter, hasSalesData, targetCoverDays]);
+  }, [analytics, activeInvMonth, regionMode, regionFilter, hasSalesData, targetCoverDays]);
 
   useEffect(() => {
     if (!onRegisterExport) return;
@@ -228,7 +235,28 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
   return (
     <div ref={rootRef} className="tab-panel-animate space-y-6">
       {/* Controls Bar */}
-      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4">
+      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4 space-y-3">
+        {salesMonths.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-slate-200">
+            <span className="text-xs font-bold text-[#1E3A8A]">
+              Sales Velocity Month Filter (independent of Overall KPIs)
+            </span>
+            <div className="w-48">
+              <select
+                className="form-select"
+                value={activeInvMonth}
+                onChange={(e) => setInvMonth(e.target.value)}
+              >
+                <option value="All Months">All Months</option>
+                {salesMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="form-label">DRR &amp; DOH Calculation Basis</label>
@@ -239,7 +267,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
             >
               <option value="sales" disabled={!hasSalesData}>
                 {hasSalesData
-                  ? `Sales Report DRR (${selectedMonth})`
+                  ? `Sales Report DRR (${activeInvMonth})`
                   : 'Sales Report DRR (Upload Sales first)'}
               </option>
               <option value="inv30">Inventory 30D Sold / 30</option>
@@ -363,33 +391,44 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
         <div className="kpi-card">
           <div className="kpi-label">Sales Total Sold</div>
           <div
-            className="kpi-value tabular-nums text-[#0284C7]"
+            className="kpi-value tabular-nums text-[#0284C7] inline-flex items-center"
             style={!hasSalesData ? { fontSize: '15px', color: '#64748B' } : undefined}
           >
-            {hasSalesData
-              ? `₹${Math.round(
-                  analytics.totalSalesGross > 0
-                    ? analytics.totalSalesGross
-                    : analytics.overallReportSalesGross
-                ).toLocaleString('en-US')}`
-              : 'Upload Sales File'}
+            {hasSalesData ? (
+              <>
+                <span>
+                  ₹
+                  {Math.round(
+                    analytics.totalSalesGross > 0
+                      ? analytics.totalSalesGross
+                      : analytics.overallReportSalesGross
+                  ).toLocaleString('en-US')}
+                </span>
+                <RoasTrendIndicator trend={analytics.salesTotalTrend} />
+              </>
+            ) : (
+              'Upload Sales File'
+            )}
           </div>
           <div className="kpi-hint tabular-nums">
             {hasSalesData
               ? analytics.totalSalesGross > 0
-                ? `${analytics.totalSalesOrders.toLocaleString('en-US')} Orders · ${selectedMonth}`
-                : `Full Sales Report (${selectedMonth}) · 0 SKU matches`
+                ? `${analytics.totalSalesOrders.toLocaleString('en-US')} Orders · ${activeInvMonth}`
+                : `Full Sales Report (${activeInvMonth}) · 0 SKU matches`
               : 'Inventory .xlsx has units only (no ₹ column)'}
           </div>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-label">Units Total Sold</div>
-          <div className="kpi-value tabular-nums text-[#1E3A8A]">
-            {(hasSalesData && analytics.totalSalesUnits > 0
-              ? analytics.totalSalesUnits
-              : analytics.totalInv30dSold
-            ).toLocaleString('en-US')}
+          <div className="kpi-value tabular-nums text-[#1E3A8A] inline-flex items-center">
+            <span>
+              {(hasSalesData && analytics.totalSalesUnits > 0
+                ? analytics.totalSalesUnits
+                : analytics.totalInv30dSold
+              ).toLocaleString('en-US')}
+            </span>
+            {hasSalesData && <RoasTrendIndicator trend={analytics.unitsTotalTrend} />}
           </div>
           <div className="kpi-hint tabular-nums">
             {hasSalesData && analytics.totalSalesUnits > 0
@@ -628,7 +667,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
             );
             triggerExcelDownload(
               bytes,
-              `SKU_Inventory_DRR_Cover_${selectedMonth.replace(/ /g, '_')}.xlsx`
+              `SKU_Inventory_DRR_Cover_${activeInvMonth.replace(/ /g, '_')}.xlsx`
             );
           }}
         >

@@ -55,13 +55,13 @@ const COLUMNS: Array<{ key: SortKey; label: string }> = [
   { key: 'campaignCount', label: 'CAMPAIGNS' },
   { key: 'impressions', label: 'IMPRESSIONS' },
   { key: 'spends', label: 'SPENDS (₹)' },
+  { key: 'avgMvp', label: 'AVG MVP' },
   { key: 'cpm', label: 'CPM (₹)' },
   { key: 'atc', label: 'ATC' },
   { key: 'adOrders', label: 'AD ORDERS' },
   { key: 'adSales', label: 'AD SALES (₹)' },
   { key: 'adRoas', label: 'AD ROAS' },
   { key: 'acos', label: 'ACOS' },
-  { key: 'avgMvp', label: 'AVG MVP' },
 ];
 
 interface RenderedRow {
@@ -205,61 +205,63 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
   }, []);
 
   const getCellText = useCallback((row: RenderedRow, colIdx: number): string => {
+    const colKey = COLUMNS[colIdx]?.key;
+    if (!colKey) return '';
     if (row.kind === 'parent') {
       const e = row.entry;
-      switch (colIdx) {
-        case 0:
+      switch (colKey) {
+        case 'keyword':
           return stripUiSigns(e.keyword);
-        case 1:
+        case 'campaignCount':
           return `${e.campaignCount} (${e.overlapStatus})`;
-        case 2:
+        case 'impressions':
           return e.impressions.toLocaleString('en-US');
-        case 3:
+        case 'spends':
           return e.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 4:
-          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 5:
-          return e.atc.toLocaleString('en-US');
-        case 6:
-          return e.adOrders.toLocaleString('en-US');
-        case 7:
-          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 8:
-          return e.adRoas.toFixed(2);
-        case 9:
-          return `${e.acos.toFixed(2)}%`;
-        case 10:
+        case 'avgMvp':
           return e.avgMvp !== null ? e.avgMvp.toFixed(2) : '—';
+        case 'cpm':
+          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        case 'atc':
+          return e.atc.toLocaleString('en-US');
+        case 'adOrders':
+          return e.adOrders.toLocaleString('en-US');
+        case 'adSales':
+          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        case 'adRoas':
+          return e.adRoas.toFixed(2);
+        case 'acos':
+          return `${e.acos.toFixed(2)}%`;
         default:
           return '';
       }
     }
     const c = row.child!;
-    switch (colIdx) {
-      case 0:
+    switch (colKey) {
+      case 'keyword':
         return stripUiSigns(c.campaign);
-      case 1:
+      case 'campaignCount':
         return row.entry.campaignCount > 1
           ? `${c.spendSharePct.toFixed(2)}% Spend Share · ${c.recommendedAction}`
           : `${c.spendSharePct.toFixed(2)}% Spend Share`;
-      case 2:
+      case 'impressions':
         return c.impressions.toLocaleString('en-US');
-      case 3:
+      case 'spends':
         return c.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 4:
-        return c.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 5:
-        return c.atc.toLocaleString('en-US');
-      case 6:
-        return c.adOrders.toLocaleString('en-US');
-      case 7:
-        return c.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 8:
-        return c.adRoas.toFixed(2);
-      case 9:
-        return `${c.acos.toFixed(2)}%`;
-      case 10:
+      case 'avgMvp':
         return c.avgMvp !== null ? c.avgMvp.toFixed(2) : '—';
+      case 'cpm':
+        return c.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      case 'atc':
+        return c.atc.toLocaleString('en-US');
+      case 'adOrders':
+        return c.adOrders.toLocaleString('en-US');
+      case 'adSales':
+        return c.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      case 'adRoas':
+        return c.adRoas.toFixed(2);
+      case 'acos':
+        return `${c.acos.toFixed(2)}%`;
       default:
         return '';
     }
@@ -863,6 +865,8 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                             <span className="inline-flex items-center justify-center">
                               <span>{getCellText(rItem, cIdx)}</span>
                               {col.key === 'adRoas' && <RoasTrendIndicator trend={e.roasTrend} />}
+                              {col.key === 'adSales' && <RoasTrendIndicator trend={e.salesTrend} />}
+                              {col.key === 'adOrders' && <RoasTrendIndicator trend={e.ordersTrend} />}
                             </span>
                           </td>
                         );
@@ -949,6 +953,8 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                           <span className="inline-flex items-center justify-center">
                             <span>{getCellText(rItem, cIdx)}</span>
                             {col.key === 'adRoas' && <RoasTrendIndicator trend={c.roasTrend} />}
+                            {col.key === 'adSales' && <RoasTrendIndicator trend={c.salesTrend} />}
+                            {col.key === 'adOrders' && <RoasTrendIndicator trend={c.ordersTrend} />}
                           </span>
                         </td>
                       );

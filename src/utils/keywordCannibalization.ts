@@ -1,5 +1,5 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
-import { computeMoMRoasTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import { computeMoMRoasTrend, computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
 import { formatDateYmd } from './parsers';
 
 export interface KeywordCampaignChild {
@@ -11,6 +11,8 @@ export interface KeywordCampaignChild {
   adSales: number;
   adRoas: number;
   roasTrend: RoasTrendMeta | null;
+  salesTrend?: RoasTrendMeta | null;
+  ordersTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -31,6 +33,8 @@ export interface KeywordCannibalizationEntry {
   adSales: number;
   adRoas: number;
   roasTrend: RoasTrendMeta | null;
+  salesTrend?: RoasTrendMeta | null;
+  ordersTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -169,7 +173,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
     adOrders: number;
     mvpSum: number;
     mvpCount: number;
-    monthStats: Map<string, { spends: number; sales: number }>;
+    monthStats: Map<string, { spends: number; sales: number; orders: number }>;
   }
 
   interface KwBucket extends AccStats {
@@ -217,9 +221,10 @@ export function buildKeywordCannibalizationAnalytics(params: {
       totMvpCount += 1;
     }
     if (hasMultiMonth && r.Month) {
-      const mAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      const mAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
       mAcc.spends += r._budget_consumed;
       mAcc.sales += r._sales;
+      mAcc.orders += r._orders;
       kb.monthStats.set(r.Month, mAcc);
     }
 
@@ -249,9 +254,10 @@ export function buildKeywordCannibalizationAnalytics(params: {
       cb.mvpCount += 1;
     }
     if (hasMultiMonth && r.Month) {
-      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
       cAcc.spends += r._budget_consumed;
       cAcc.sales += r._sales;
+      cAcc.orders += r._orders;
       cb.monthStats.set(r.Month, cAcc);
     }
   }
@@ -291,6 +297,11 @@ export function buildKeywordCannibalizationAnalytics(params: {
         const cAvgMvp = c.mvpCount > 0 ? round2(c.mvpSum / c.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((cSpends / totSpends) * 100) : 0;
 
+        const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
+        const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
+        const prevCb = hasMultiMonth ? c.monthStats.get(prevM) : undefined;
+        const currCb = hasMultiMonth ? c.monthStats.get(currM) : undefined;
+
         return {
           campaign,
           impressions: cImp,
@@ -300,6 +311,14 @@ export function buildKeywordCannibalizationAnalytics(params: {
           adSales: cSales,
           adRoas: cRoas,
           roasTrend: hasMultiMonth ? computeMoMRoasTrend(c.monthStats, scopedMonths) : null,
+          salesTrend:
+            hasMultiMonth && prevCb && currCb
+              ? computeValueTrend(prevCb.sales, currCb.sales, prevM, currM)
+              : null,
+          ordersTrend:
+            hasMultiMonth && prevCb && currCb
+              ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
+              : null,
           adOrders: cOrds,
           acos: cAcos,
           avgMvp: cAvgMvp,
@@ -337,6 +356,11 @@ export function buildKeywordCannibalizationAnalytics(params: {
           ? 'Overlap (2)'
           : 'Single Campaign';
 
+    const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
+    const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
+    const prevKb = hasMultiMonth ? kb.monthStats.get(prevM) : undefined;
+    const currKb = hasMultiMonth ? kb.monthStats.get(currM) : undefined;
+
     entries.push({
       key,
       keyword: bestLabel,
@@ -350,6 +374,14 @@ export function buildKeywordCannibalizationAnalytics(params: {
       adSales: totSales,
       adRoas: totRoas,
       roasTrend: hasMultiMonth ? computeMoMRoasTrend(kb.monthStats, scopedMonths) : null,
+      salesTrend:
+        hasMultiMonth && prevKb && currKb
+          ? computeValueTrend(prevKb.sales, currKb.sales, prevM, currM)
+          : null,
+      ordersTrend:
+        hasMultiMonth && prevKb && currKb
+          ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
+          : null,
       adOrders: totOrds,
       acos: totAcos,
       avgMvp: totAvgMvp,
@@ -418,13 +450,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'OVERLAP STATUS',
       'IMPRESSIONS',
       'SPENDS',
+      'AVG MVP',
       'CPM',
       'ATC',
       'AD ORDERS',
       'AD SALES',
       'AD ROAS',
       'ACOS',
-      'AVG MVP',
     ],
     rows: summaryRows,
   };
@@ -440,13 +472,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
         'RECOMMENDED ACTION': c.recommendedAction,
         IMPRESSIONS: c.impressions,
         SPENDS: c.spends,
+        'AVG MVP': c.avgMvp ?? '—',
         CPM: c.cpm,
         ATC: c.atc,
         'AD ORDERS': c.adOrders,
         'AD SALES': c.adSales,
         'AD ROAS': c.adRoas,
         ACOS: c.acos,
-        'AVG MVP': c.avgMvp ?? '—',
       });
     }
   }
@@ -461,13 +493,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'RECOMMENDED ACTION',
       'IMPRESSIONS',
       'SPENDS',
+      'AVG MVP',
       'CPM',
       'ATC',
       'AD ORDERS',
       'AD SALES',
       'AD ROAS',
       'ACOS',
-      'AVG MVP',
     ],
     rows: flatRows,
   };
