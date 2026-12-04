@@ -5,7 +5,7 @@ import type {
   RoasTrendMeta,
   SalesRow,
 } from '../types/analytics';
-import { computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import { computeValueTrend, getCalendarMonthsAsc, getPriorRawMonth, round2 } from './analytics';
 import { normalizeIdString } from './parsers';
 
 export type DrrBasis = 'sales' | 'inv30' | 'inv7';
@@ -680,16 +680,19 @@ export function buildInventoryCoverAnalytics(params: {
 
   let salesTotalTrend: RoasTrendMeta | null = null;
   let unitsTotalTrend: RoasTrendMeta | null = null;
-  if (hasSalesData && selectedMonth === 'All Months') {
-    const sMonths = getCalendarMonthsAsc(filteredSales);
-    if (sMonths.length >= 2) {
-      const prevM = sMonths[sMonths.length - 2];
-      const currM = sMonths[sMonths.length - 1];
+  if (hasSalesData) {
+    const rawSalesMonthsAsc = getCalendarMonthsAsc(salesRows);
+    const currM =
+      selectedMonth === 'All Months'
+        ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+        : selectedMonth;
+    const prevM = currM ? getPriorRawMonth(rawSalesMonthsAsc, currM) : null;
+    if (prevM) {
       let prevSales = 0;
       let currSales = 0;
       let prevUnits = 0;
       let currUnits = 0;
-      for (const r of filteredSales) {
+      for (const r of salesRows) {
         if (r.Month === prevM) {
           prevSales += r._gross_amt || 0;
           prevUnits += r._qty || 0;

@@ -62,6 +62,7 @@ export interface MultiIndexPivotTable {
     indexValue: string;
     values: Record<string, number | string>;
   }>;
+  cellTrends?: Record<string, Record<string, RoasTrendMeta>>;
 }
 
 export interface RoasTrendMeta {

@@ -15,6 +15,7 @@ import {
   buildMasterWorkbookSheets,
   computeValueTrend,
   getCalendarMonthsAsc,
+  getPriorRawMonth,
   round2,
 } from './utils/analytics';
 import { exportMultiSheetWorkbook, triggerExcelDownload } from './utils/excelExport';
@@ -174,35 +175,40 @@ export function App() {
     let adRoasTrend: RoasTrendMeta | null = null;
     let overallSalesTrend: RoasTrendMeta | null = null;
 
-    if (effectiveSelectedMonth === 'All Months') {
-      const adMonths = getCalendarMonthsAsc(filteredDf);
-      if (adMonths.length >= 2) {
-        const prevM = adMonths[adMonths.length - 2];
-        const currM = adMonths[adMonths.length - 1];
-        const prevAd = filteredDf.filter((r) => r.Month === prevM);
-        const currAd = filteredDf.filter((r) => r.Month === currM);
-        const pSales = prevAd.reduce((s, r) => s + r._sales, 0);
-        const cSales = currAd.reduce((s, r) => s + r._sales, 0);
-        const pSpends = prevAd.reduce((s, r) => s + r._budget_consumed, 0);
-        const cSpends = currAd.reduce((s, r) => s + r._budget_consumed, 0);
-        adSalesTrend = computeValueTrend(pSales, cSales, prevM, currM);
-        if (pSpends > 0 && cSpends > 0) {
-          adRoasTrend = computeValueTrend(pSales / pSpends, cSales / cSpends, prevM, currM);
-        }
+    const rawAdRows = adData?.finalDf ?? [];
+    const rawAdMonthsAsc = getCalendarMonthsAsc(rawAdRows);
+    const currAdM =
+      effectiveSelectedMonth === 'All Months'
+        ? rawAdMonthsAsc[rawAdMonthsAsc.length - 1] ?? ''
+        : effectiveSelectedMonth;
+    const prevAdM = currAdM ? getPriorRawMonth(rawAdMonthsAsc, currAdM) : null;
+    if (prevAdM && currAdM) {
+      const prevAd = rawAdRows.filter((r) => r.Month === prevAdM);
+      const currAd = rawAdRows.filter((r) => r.Month === currAdM);
+      const pSales = prevAd.reduce((s, r) => s + r._sales, 0);
+      const cSales = currAd.reduce((s, r) => s + r._sales, 0);
+      const pSpends = prevAd.reduce((s, r) => s + r._budget_consumed, 0);
+      const cSpends = currAd.reduce((s, r) => s + r._budget_consumed, 0);
+      adSalesTrend = computeValueTrend(pSales, cSales, prevAdM, currAdM);
+      if (pSpends > 0 && cSpends > 0) {
+        adRoasTrend = computeValueTrend(pSales / pSpends, cSales / cSpends, prevAdM, currAdM);
       }
-      if (hasSalesData) {
-        const sMonths = getCalendarMonthsAsc(salesData.masterSalesDf);
-        if (sMonths.length >= 2) {
-          const prevM = sMonths[sMonths.length - 2];
-          const currM = sMonths[sMonths.length - 1];
-          const pOv = salesData.masterSalesDf
-            .filter((r) => r.Month === prevM)
-            .reduce((s, r) => s + r._gross_amt, 0);
-          const cOv = salesData.masterSalesDf
-            .filter((r) => r.Month === currM)
-            .reduce((s, r) => s + r._gross_amt, 0);
-          overallSalesTrend = computeValueTrend(pOv, cOv, prevM, currM);
-        }
+    }
+    if (hasSalesData) {
+      const rawSalesMonthsAsc = getCalendarMonthsAsc(salesData.masterSalesDf);
+      const currSalesM =
+        effectiveSelectedMonth === 'All Months'
+          ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+          : effectiveSelectedMonth;
+      const prevSalesM = currSalesM ? getPriorRawMonth(rawSalesMonthsAsc, currSalesM) : null;
+      if (prevSalesM && currSalesM) {
+        const pOv = salesData.masterSalesDf
+          .filter((r) => r.Month === prevSalesM)
+          .reduce((s, r) => s + r._gross_amt, 0);
+        const cOv = salesData.masterSalesDf
+          .filter((r) => r.Month === currSalesM)
+          .reduce((s, r) => s + r._gross_amt, 0);
+        overallSalesTrend = computeValueTrend(pOv, cOv, prevSalesM, currSalesM);
       }
     }
 
@@ -240,7 +246,7 @@ export function App() {
       adRoasTrend,
       overallSalesTrend: null,
     };
-  }, [filteredDf, hasSalesData, salesData.masterSalesDf, effectiveSelectedMonth]);
+  }, [adData, filteredDf, hasSalesData, salesData.masterSalesDf, effectiveSelectedMonth]);
 
   const masterSheets = useMemo(() => {
     const hasAd = Boolean(adData && adData.finalDf.length > 0);

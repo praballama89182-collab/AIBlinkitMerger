@@ -1,5 +1,11 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
-import { computeMoMRoasTrend, computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import {
+  computeMoMRoasTrendForPair,
+  computeValueTrend,
+  getCalendarMonthsAsc,
+  getPriorRawMonth,
+  round2,
+} from './analytics';
 import { isInvalidKeywordValue } from './keywordCannibalization';
 import { formatDateYmd } from './parsers';
 
@@ -148,8 +154,13 @@ export function buildCampaignKeywordsAnalytics(params: {
     });
   }
 
+  const rawMonthsAsc = getCalendarMonthsAsc(adRows);
   const scopedMonths = getCalendarMonthsAsc(scopedRows);
-  const hasMultiMonth = scopedMonths.length >= 2;
+  const hasCustomDates = Boolean(startDate || endDate);
+  const currM =
+    !hasCustomDates && scopedMonths.length > 0 ? scopedMonths[scopedMonths.length - 1] : '';
+  const prevM = currM ? getPriorRawMonth(rawMonthsAsc, currM) : null;
+  const hasTrendPair = prevM !== null;
 
   interface AccStats {
     impressions: number;
@@ -159,7 +170,6 @@ export function buildCampaignKeywordsAnalytics(params: {
     adOrders: number;
     mvpSum: number;
     mvpCount: number;
-    monthStats: Map<string, { spends: number; sales: number; orders: number }>;
   }
 
   interface KwAcc extends AccStats {
@@ -190,7 +200,6 @@ export function buildCampaignKeywordsAnalytics(params: {
         adOrders: 0,
         mvpSum: 0,
         mvpCount: 0,
-        monthStats: new Map(),
         displayCounts: new Map<string, number>(),
         keywords: new Map<string, KwAcc>(),
       });
@@ -208,13 +217,6 @@ export function buildCampaignKeywordsAnalytics(params: {
       totMvpSum += r._most_viewed_position;
       totMvpCount += 1;
     }
-    if (hasMultiMonth && r.Month) {
-      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-      cAcc.spends += r._budget_consumed;
-      cAcc.sales += r._sales;
-      cAcc.orders += r._orders;
-      cb.monthStats.set(r.Month, cAcc);
-    }
     cb.displayCounts.set(campLabel, (cb.displayCounts.get(campLabel) ?? 0) + r._budget_consumed + 0.01);
 
     if (kwCol) {
@@ -230,7 +232,6 @@ export function buildCampaignKeywordsAnalytics(params: {
             adOrders: 0,
             mvpSum: 0,
             mvpCount: 0,
-            monthStats: new Map(),
             displayCounts: new Map<string, number>(),
             matchCounts: new Map<string, number>(),
           });
@@ -245,13 +246,6 @@ export function buildCampaignKeywordsAnalytics(params: {
           kb.mvpSum += r._most_viewed_position;
           kb.mvpCount += 1;
         }
-        if (hasMultiMonth && r.Month) {
-          const kAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-          kAcc.spends += r._budget_consumed;
-          kAcc.sales += r._sales;
-          kAcc.orders += r._orders;
-          kb.monthStats.set(r.Month, kAcc);
-        }
         kb.displayCounts.set(rawKw, (kb.displayCounts.get(rawKw) ?? 0) + r._budget_consumed + 0.01);
 
         const rawMatch =
@@ -259,6 +253,42 @@ export function buildCampaignKeywordsAnalytics(params: {
             ? String(r[matchCol]).trim()
             : r['Ad Type Combined'] || 'Standard';
         kb.matchCounts.set(rawMatch, (kb.matchCounts.get(rawMatch) ?? 0) + r._budget_consumed + 0.01);
+      }
+    }
+  }
+
+  type PairAgg = { spends: number; sales: number; orders: number };
+  const campMonthStats = new Map<string, Map<string, PairAgg>>();
+  const kwMonthStats = new Map<string, Map<string, PairAgg>>();
+
+  if (hasTrendPair && prevM) {
+    for (const r of adRows) {
+      if (r.Month !== prevM && r.Month !== currM) continue;
+      const rawCamp = r[campCol] != null ? String(r[campCol]).trim() : '';
+      const campLabel = isInvalidKeywordValue(rawCamp) ? 'Unspecified Campaign' : rawCamp;
+      const campKey = campLabel.toLowerCase().replace(/\s+/g, ' ');
+
+      if (!campMonthStats.has(campKey)) campMonthStats.set(campKey, new Map());
+      const cMap = campMonthStats.get(campKey)!;
+      const cAcc = cMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      cAcc.spends += r._budget_consumed;
+      cAcc.sales += r._sales;
+      cAcc.orders += r._orders;
+      cMap.set(r.Month, cAcc);
+
+      if (kwCol) {
+        const rawKw = r[kwCol] != null ? String(r[kwCol]).trim() : '';
+        if (!isInvalidKeywordValue(rawKw)) {
+          const kwKey = rawKw.toLowerCase().replace(/\s+/g, ' ');
+          const compositeKey = `${campKey}|||${kwKey}`;
+          if (!kwMonthStats.has(compositeKey)) kwMonthStats.set(compositeKey, new Map());
+          const kMap = kwMonthStats.get(compositeKey)!;
+          const kAcc = kMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+          kAcc.spends += r._budget_consumed;
+          kAcc.sales += r._sales;
+          kAcc.orders += r._orders;
+          kMap.set(r.Month, kAcc);
+        }
       }
     }
   }
@@ -302,10 +332,9 @@ export function buildCampaignKeywordsAnalytics(params: {
         const kAvgMvp = kb.mvpCount > 0 ? round2(kb.mvpSum / kb.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((kSpends / totSpends) * 100) : 0;
 
-        const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
-        const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
-        const prevKb = hasMultiMonth ? kb.monthStats.get(prevM) : undefined;
-        const currKb = hasMultiMonth ? kb.monthStats.get(currM) : undefined;
+        const kMonthMap = hasTrendPair ? kwMonthStats.get(`${key}|||${kwKey}`) : undefined;
+        const prevKb = hasTrendPair && prevM ? kMonthMap?.get(prevM) : undefined;
+        const currKb = hasTrendPair && prevM ? kMonthMap?.get(currM) : undefined;
 
         return {
           key: kwKey,
@@ -317,13 +346,16 @@ export function buildCampaignKeywordsAnalytics(params: {
           spends: kSpends,
           adSales: kSales,
           adRoas: kRoas,
-          roasTrend: hasMultiMonth ? computeMoMRoasTrend(kb.monthStats, scopedMonths) : null,
+          roasTrend:
+            hasTrendPair && prevM
+              ? computeMoMRoasTrendForPair(prevKb, currKb, prevM, currM)
+              : null,
           salesTrend:
-            hasMultiMonth && prevKb && currKb
+            hasTrendPair && prevM && prevKb && currKb
               ? computeValueTrend(prevKb.sales, currKb.sales, prevM, currM)
               : null,
           ordersTrend:
-            hasMultiMonth && prevKb && currKb
+            hasTrendPair && prevM && prevKb && currKb
               ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
               : null,
           adOrders: kOrds,
@@ -335,10 +367,9 @@ export function buildCampaignKeywordsAnalytics(params: {
       })
       .sort((a, b) => b.spends - a.spends || b.adSales - a.adSales);
 
-    const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
-    const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
-    const prevCb = hasMultiMonth ? cb.monthStats.get(prevM) : undefined;
-    const currCb = hasMultiMonth ? cb.monthStats.get(currM) : undefined;
+    const cMonthMap = hasTrendPair ? campMonthStats.get(key) : undefined;
+    const prevCb = hasTrendPair && prevM ? cMonthMap?.get(prevM) : undefined;
+    const currCb = hasTrendPair && prevM ? cMonthMap?.get(currM) : undefined;
 
     entries.push({
       key,
@@ -350,13 +381,16 @@ export function buildCampaignKeywordsAnalytics(params: {
       spends: totSpends,
       adSales: totSales,
       adRoas: totRoas,
-      roasTrend: hasMultiMonth ? computeMoMRoasTrend(cb.monthStats, scopedMonths) : null,
+      roasTrend:
+        hasTrendPair && prevM
+          ? computeMoMRoasTrendForPair(prevCb, currCb, prevM, currM)
+          : null,
       salesTrend:
-        hasMultiMonth && prevCb && currCb
+        hasTrendPair && prevM && prevCb && currCb
           ? computeValueTrend(prevCb.sales, currCb.sales, prevM, currM)
           : null,
       ordersTrend:
-        hasMultiMonth && prevCb && currCb
+        hasTrendPair && prevM && prevCb && currCb
           ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
           : null,
       adOrders: totOrds,

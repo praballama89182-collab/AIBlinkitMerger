@@ -6,7 +6,7 @@ import type {
   RoasTrendMeta,
   SalesRow,
 } from '../types/analytics';
-import { computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import { computeValueTrend, getCalendarMonthsAsc, getPriorRawMonth, round2 } from './analytics';
 
 export interface HaloMonthlyPoint {
   month: string;
@@ -117,15 +117,17 @@ export function buildGrowthMatrixAnalytics(params: {
       : salesRows.filter((r) => r.Month === selectedMonth);
 
   // 1. Organic vs Ad Revenue Decomposition & Halo Multiplier (Monthly)
+  const rawAdMonthsAsc = getCalendarMonthsAsc(adRows);
+  const rawSalesMonthsAsc = hasSalesData ? getCalendarMonthsAsc(salesRows) : [];
   const allMonths = getCalendarMonthsAsc(
     hasSalesData ? [...adRows, ...salesRows] : adRows
   );
 
+  const allHaloByMonth = new Map<string, HaloMonthlyPoint>();
   const haloMonthlyPoints: HaloMonthlyPoint[] = [];
   const haloTableRows: DataRow[] = [];
 
   for (const m of allMonths) {
-    if (selectedMonth !== 'All Months' && m !== selectedMonth) continue;
     const mAds = adRows.filter((r) => r.Month === m);
     const mSales = salesRows.filter((r) => r.Month === m);
 
@@ -141,7 +143,7 @@ export function buildGrowthMatrixAnalytics(params: {
     const blendedRoas = adSpends > 0 && overallSales > 0 ? round2(overallSales / adSpends) : 0;
     const haloRatio = adSales > 0 && overallSales > 0 ? round2(overallSales / adSales) : 0;
 
-    haloMonthlyPoints.push({
+    const point: HaloMonthlyPoint = {
       month: m,
       adSpends,
       adSales,
@@ -152,7 +154,12 @@ export function buildGrowthMatrixAnalytics(params: {
       adRoas,
       blendedRoas,
       haloRatio,
-    });
+    };
+    allHaloByMonth.set(m, point);
+
+    if (selectedMonth !== 'All Months' && m !== selectedMonth) continue;
+
+    haloMonthlyPoints.push(point);
 
     haloTableRows.push({
       MONTH: m,
@@ -197,48 +204,73 @@ export function buildGrowthMatrixAnalytics(params: {
   }
 
   const haloRoasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
-  if (haloMonthlyPoints.length >= 2) {
-    for (let i = 1; i < haloMonthlyPoints.length; i++) {
-      const prev = haloMonthlyPoints[i - 1];
-      const curr = haloMonthlyPoints[i];
-      const cellTrends: Record<string, RoasTrendMeta> = {};
-      const adSalesT = computeValueTrend(prev.adSales, curr.adSales, prev.month, curr.month);
+  for (const curr of haloMonthlyPoints) {
+    const cellTrends: Record<string, RoasTrendMeta> = {};
+
+    const prevAdMonth = getPriorRawMonth(rawAdMonthsAsc, curr.month);
+    const prevAdPoint = prevAdMonth ? allHaloByMonth.get(prevAdMonth) : undefined;
+    if (prevAdMonth && prevAdPoint) {
+      const adSalesT = computeValueTrend(prevAdPoint.adSales, curr.adSales, prevAdMonth, curr.month);
       if (adSalesT) cellTrends['AD SALES'] = adSalesT;
-      if (hasSalesData) {
-        const ovSalesT = computeValueTrend(prev.overallSales, curr.overallSales, prev.month, curr.month);
-        if (ovSalesT) cellTrends['OVERALL SALES'] = ovSalesT;
-      }
-      if (prev.adSpends > 0 && curr.adSpends > 0) {
-        const dAd = round2(curr.adRoas - prev.adRoas);
+      if (prevAdPoint.adSpends > 0 && curr.adSpends > 0) {
+        const dAd = round2(curr.adRoas - prevAdPoint.adRoas);
         if (dAd !== 0) {
           cellTrends['AD ROAS'] = {
             dir: dAd > 0 ? 'up' : 'down',
-            prevRoas: prev.adRoas,
+            prevRoas: prevAdPoint.adRoas,
             currRoas: curr.adRoas,
             delta: dAd,
-            prevMonth: prev.month,
+            prevMonth: prevAdMonth,
             currMonth: curr.month,
-            pctChange: prev.adRoas > 0 ? round2(((curr.adRoas - prev.adRoas) / prev.adRoas) * 100) : null,
+            pctChange:
+              prevAdPoint.adRoas > 0
+                ? round2(((curr.adRoas - prevAdPoint.adRoas) / prevAdPoint.adRoas) * 100)
+                : null,
           };
         }
-        if (hasSalesData && prev.overallSales > 0 && curr.overallSales > 0) {
-          const dBl = round2(curr.blendedRoas - prev.blendedRoas);
+      }
+    }
+
+    if (hasSalesData) {
+      const prevSalesMonth = getPriorRawMonth(rawSalesMonthsAsc, curr.month);
+      const prevSalesPoint = prevSalesMonth ? allHaloByMonth.get(prevSalesMonth) : undefined;
+      if (prevSalesMonth && prevSalesPoint) {
+        const ovSalesT = computeValueTrend(
+          prevSalesPoint.overallSales,
+          curr.overallSales,
+          prevSalesMonth,
+          curr.month
+        );
+        if (ovSalesT) cellTrends['OVERALL SALES'] = ovSalesT;
+        if (
+          prevAdMonth &&
+          prevAdMonth === prevSalesMonth &&
+          prevSalesPoint.adSpends > 0 &&
+          curr.adSpends > 0 &&
+          prevSalesPoint.overallSales > 0 &&
+          curr.overallSales > 0
+        ) {
+          const dBl = round2(curr.blendedRoas - prevSalesPoint.blendedRoas);
           if (dBl !== 0) {
             cellTrends['BLENDED ROAS'] = {
               dir: dBl > 0 ? 'up' : 'down',
-              prevRoas: prev.blendedRoas,
+              prevRoas: prevSalesPoint.blendedRoas,
               currRoas: curr.blendedRoas,
               delta: dBl,
-              prevMonth: prev.month,
+              prevMonth: prevSalesMonth,
               currMonth: curr.month,
-              pctChange: prev.blendedRoas > 0 ? round2(((curr.blendedRoas - prev.blendedRoas) / prev.blendedRoas) * 100) : null,
+              pctChange:
+                prevSalesPoint.blendedRoas > 0
+                  ? round2(((curr.blendedRoas - prevSalesPoint.blendedRoas) / prevSalesPoint.blendedRoas) * 100)
+                  : null,
             };
           }
         }
       }
-      if (Object.keys(cellTrends).length > 0) {
-        haloRoasTrends[curr.month] = cellTrends;
-      }
+    }
+
+    if (Object.keys(cellTrends).length > 0) {
+      haloRoasTrends[curr.month] = cellTrends;
     }
   }
 
@@ -292,11 +324,12 @@ export function buildGrowthMatrixAnalytics(params: {
     b.units30d += inv.unitsSold30d;
   }
 
-  const salesMonthsAsc =
-    selectedMonth === 'All Months' && hasSalesData ? getCalendarMonthsAsc(filteredSales) : [];
-  const hasRegMultiMonth = salesMonthsAsc.length >= 2 && Boolean(stateCol);
-  const regPrevM = hasRegMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 2] : '';
-  const regCurrM = hasRegMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 1] : '';
+  const regCurrM =
+    selectedMonth === 'All Months'
+      ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+      : selectedMonth;
+  const regPrevM = regCurrM ? getPriorRawMonth(rawSalesMonthsAsc, regCurrM) : null;
+  const hasRegMultiMonth = regPrevM !== null && Boolean(stateCol);
   const regMonthPairs = new Map<
     string,
     { prevSales: number; currSales: number; prevUnits: number; currUnits: number }
@@ -315,28 +348,30 @@ export function buildGrowthMatrixAnalytics(params: {
       const b = regMap.get(reg)!;
       b.salesGross += sr._gross_amt;
       b.salesUnits += sr._qty;
+    }
 
-      if (hasRegMultiMonth && sr.Month) {
-        if (sr.Month === regPrevM || sr.Month === regCurrM) {
-          const p = regMonthPairs.get(reg) ?? {
-            prevSales: 0,
-            currSales: 0,
-            prevUnits: 0,
-            currUnits: 0,
-          };
-          if (sr.Month === regPrevM) {
-            p.prevSales += sr._gross_amt;
-            p.prevUnits += sr._qty;
-            regGtPrevSales += sr._gross_amt;
-            regGtPrevUnits += sr._qty;
-          } else {
-            p.currSales += sr._gross_amt;
-            p.currUnits += sr._qty;
-            regGtCurrSales += sr._gross_amt;
-            regGtCurrUnits += sr._qty;
-          }
-          regMonthPairs.set(reg, p);
+    if (hasRegMultiMonth && regPrevM) {
+      for (const sr of salesRows) {
+        if (sr.Month !== regPrevM && sr.Month !== regCurrM) continue;
+        const reg = normalizeStateLabel(String(sr[stateCol] ?? ''));
+        const p = regMonthPairs.get(reg) ?? {
+          prevSales: 0,
+          currSales: 0,
+          prevUnits: 0,
+          currUnits: 0,
+        };
+        if (sr.Month === regPrevM) {
+          p.prevSales += sr._gross_amt;
+          p.prevUnits += sr._qty;
+          regGtPrevSales += sr._gross_amt;
+          regGtPrevUnits += sr._qty;
+        } else {
+          p.currSales += sr._gross_amt;
+          p.currUnits += sr._qty;
+          regGtCurrSales += sr._gross_amt;
+          regGtCurrUnits += sr._qty;
         }
+        regMonthPairs.set(reg, p);
       }
     }
   }
@@ -385,7 +420,7 @@ export function buildGrowthMatrixAnalytics(params: {
 
   const regionalGapTrends: Record<string, Record<string, RoasTrendMeta>> = {};
   const regionalGapRows: DataRow[] = regionalGapPoints.map((r) => {
-    if (hasRegMultiMonth) {
+    if (hasRegMultiMonth && regPrevM) {
       const pair = regMonthPairs.get(r.region);
       if (pair) {
         const tMap: Record<string, RoasTrendMeta> = {};
@@ -422,7 +457,7 @@ export function buildGrowthMatrixAnalytics(params: {
       'REGIONAL DOH': '—',
       'REBALANCE ACTION': `${imbalancedRegionCount} Imbalanced Regions`,
     });
-    if (hasRegMultiMonth) {
+    if (hasRegMultiMonth && regPrevM) {
       const gtT: Record<string, RoasTrendMeta> = {};
       const gtS = computeValueTrend(regGtPrevSales, regGtCurrSales, regPrevM, regCurrM);
       if (gtS) gtT['SALES REVENUE (₹)'] = gtS;

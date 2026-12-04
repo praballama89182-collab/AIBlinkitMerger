@@ -108,6 +108,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const matchCol = adData?.matchCol ?? null;
   const targetCol = adData?.targetCol ?? null;
   const hasAdData = finalDf.length > 0;
+  const enrichedFinalDf = useMemo(
+    () =>
+      finalDf.map((r) => ({
+        ...r,
+        _ad_bucket: classifyAdBucket(r, matchCol, targetCol),
+      })),
+    [finalDf, matchCol, targetCol]
+  );
   const { masterSalesDf, columns: salesColumns } = salesData;
 
   // Tab 0 sub-tabs (Raw Files Preview)
@@ -287,7 +295,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       campMomStartDate,
       campMomEndDate
     );
-    return rows.length > 0 ? createMomComparisonTable(rows, campCol) : null;
+    return rows.length > 0
+      ? createMomComparisonTable(
+          rows,
+          campCol,
+          undefined,
+          finalDf,
+          Boolean(campMomStartDate || campMomEndDate)
+        )
+      : null;
   }, [finalDf, campCol, campMomMonths, campMomStartDate, campMomEndDate]);
 
   const adTypeMomTable = useMemo(() => {
@@ -297,7 +313,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       adTypeMomStartDate,
       adTypeMomEndDate
     );
-    return rows.length > 0 ? createMomComparisonTable(rows, 'Ad Type Combined') : null;
+    return rows.length > 0
+      ? createMomComparisonTable(
+          rows,
+          'Ad Type Combined',
+          undefined,
+          finalDf,
+          Boolean(adTypeMomStartDate || adTypeMomEndDate)
+        )
+      : null;
   }, [finalDf, adTypeMomMonths, adTypeMomStartDate, adTypeMomEndDate]);
 
   const assetMomTable = useMemo(() => {
@@ -308,7 +332,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       assetMomEndDate
     );
     if (rows.length === 0) return null;
-    const tbl = createMomComparisonTable(rows, 'Asset_Clean');
+    const tbl = createMomComparisonTable(
+      rows,
+      'Asset_Clean',
+      undefined,
+      finalDf,
+      Boolean(assetMomStartDate || assetMomEndDate)
+    );
     if (tbl) tbl.indexName = 'ASSET';
     return tbl;
   }, [finalDf, assetMomMonths, assetMomStartDate, assetMomEndDate]);
@@ -462,8 +492,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   );
 
   const efficiencyDiagnostics = useMemo(
-    () => createEfficiencyDiagnosticsTables(effFilteredRows, finalColumns, 'All Months'),
-    [effFilteredRows, finalColumns]
+    () =>
+      createEfficiencyDiagnosticsTables(effFilteredRows, finalColumns, 'All Months', {
+        rawAdRows: finalDf,
+        disableTrends: Boolean(effStartDate || effEndDate),
+      }),
+    [effFilteredRows, finalColumns, finalDf, effStartDate, effEndDate]
   );
 
   const mainTabs = [
@@ -700,7 +734,21 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             String((r as Record<string, any>)[kwCol] ?? '').toLowerCase().includes(kwQ)
           );
         }
-        const kwPivot = kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
+        const kwRawFiltered = kwQ
+          ? finalDf.filter((r) =>
+              String((r as Record<string, any>)[kwCol] ?? '').toLowerCase().includes(kwQ)
+            )
+          : finalDf;
+        const kwPivot =
+          kwFiltered.length > 0
+            ? createMomComparisonTable(
+                kwFiltered,
+                kwCol,
+                undefined,
+                kwRawFiltered,
+                Boolean(kwStartDate || kwEndDate)
+              )
+            : null;
         if (kwPivot) {
           const safePeriod = kwPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
           const bytes = await exportRichSectionWorkbook({
@@ -824,6 +872,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     }
 
     if (mainTab === 5) {
+      const adDrillHasCustomDates = Boolean(adDrillStartDate || adDrillEndDate);
       if (drillSubTab === 0) {
         const manualDf = adDrillDf.filter((r) => r._ad_bucket === 'Manual Ads');
         const recDf = adDrillDf.filter((r) => r._ad_bucket === 'Recommendation Ads');
@@ -831,12 +880,33 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           (r) => r._ad_bucket !== 'Manual Ads' && r._ad_bucket !== 'Recommendation Ads'
         );
         const exportSheets: Record<string, FlatTable> = {};
-        if (manualDf.length > 0) exportSheets.Manual_Ads = computeAdPerfRows(manualDf, '_ad_bucket', 'AD TYPE');
-        if (recDf.length > 0) {
-          exportSheets.Recommendation_Overall = computeAdPerfRows(recDf, '_ad_bucket', 'AD TYPE');
-          exportSheets.Recommendation_Assets = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET');
+        if (manualDf.length > 0) {
+          exportSheets.Manual_Ads = computeAdPerfRows(manualDf, '_ad_bucket', 'AD TYPE', {
+            rawAdRows: enrichedFinalDf,
+            disableTrends: adDrillHasCustomDates,
+            filterPredicate: (r) => r._ad_bucket === 'Manual Ads',
+          });
         }
-        if (otherDf.length > 0) exportSheets.Other_Ad_Types = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE');
+        if (recDf.length > 0) {
+          exportSheets.Recommendation_Overall = computeAdPerfRows(recDf, '_ad_bucket', 'AD TYPE', {
+            rawAdRows: enrichedFinalDf,
+            disableTrends: adDrillHasCustomDates,
+            filterPredicate: (r) => r._ad_bucket === 'Recommendation Ads',
+          });
+          exportSheets.Recommendation_Assets = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET', {
+            rawAdRows: enrichedFinalDf,
+            disableTrends: adDrillHasCustomDates,
+            filterPredicate: (r) => r._ad_bucket === 'Recommendation Ads',
+          });
+        }
+        if (otherDf.length > 0) {
+          exportSheets.Other_Ad_Types = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE', {
+            rawAdRows: enrichedFinalDf,
+            disableTrends: adDrillHasCustomDates,
+            filterPredicate: (r) =>
+              r._ad_bucket !== 'Manual Ads' && r._ad_bucket !== 'Recommendation Ads',
+          });
+        }
         const safePeriod = adDrillPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
           title: `Ad Type Performance (${adDrillPeriodLabel})`,
@@ -846,7 +916,10 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (drillSubTab === 1 && campCol) {
-        const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME');
+        const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME', {
+          rawAdRows: enrichedFinalDf,
+          disableTrends: adDrillHasCustomDates,
+        });
         const campChoices = campOverviewTbl.rows
           .map((r) => String(r['CAMPAIGN NAME']))
           .filter((x) => x !== 'Grand Total');
@@ -856,12 +929,23 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           : [];
         const kwExpTbl =
           kwCol && cSub.length > 0
-            ? computeAdPerfRows(cSub, kwCol, 'KEYWORD')
+            ? computeAdPerfRows(cSub, kwCol, 'KEYWORD', {
+                rawAdRows: enrichedFinalDf,
+                disableTrends: adDrillHasCustomDates,
+                filterPredicate: (r) =>
+                  String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp,
+              })
             : { kind: 'flat' as const, columns: [], rows: [] };
         const cRecSub = cSub.filter((r) => r._ad_bucket === 'Recommendation Ads');
         const cAssetTbl =
           cRecSub.length > 0
-            ? computeAdPerfRows(cRecSub, 'Asset_Clean', 'ASSET')
+            ? computeAdPerfRows(cRecSub, 'Asset_Clean', 'ASSET', {
+                rawAdRows: enrichedFinalDf,
+                disableTrends: adDrillHasCustomDates,
+                filterPredicate: (r) =>
+                  String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp &&
+                  r._ad_bucket === 'Recommendation Ads',
+              })
             : { kind: 'flat' as const, columns: [], rows: [] };
         const drillSheets: Record<string, FlatTable> = {
           Campaign_Overview: campOverviewTbl,
@@ -1022,6 +1106,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     selState,
     drillSubTab,
     adDrillDf,
+    enrichedFinalDf,
+    adDrillStartDate,
+    adDrillEndDate,
     selDrillCamp,
     insightsSubTab,
     activeSkuMonth,
@@ -1771,8 +1858,23 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                   .includes(kwQ)
               );
             }
+            const kwRawFiltered = kwQ
+              ? finalDf.filter((r) =>
+                  String((r as Record<string, any>)[kwCol] ?? '')
+                    .toLowerCase()
+                    .includes(kwQ)
+                )
+              : finalDf;
             const kwPivot =
-              kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
+              kwFiltered.length > 0
+                ? createMomComparisonTable(
+                    kwFiltered,
+                    kwCol,
+                    undefined,
+                    kwRawFiltered,
+                    Boolean(kwStartDate || kwEndDate)
+                  )
+                : null;
 
             return (
               <div className="tab-panel-animate space-y-4">
@@ -2197,16 +2299,34 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           </div>
 
           {drillSubTab === 0 && (() => {
+            const adDrillHasCustomDates = Boolean(adDrillStartDate || adDrillEndDate);
             const manualDf = adDrillDf.filter((r) => r._ad_bucket === 'Manual Ads');
             const recDf = adDrillDf.filter((r) => r._ad_bucket === 'Recommendation Ads');
             const otherDf = adDrillDf.filter(
               (r) => r._ad_bucket !== 'Manual Ads' && r._ad_bucket !== 'Recommendation Ads'
             );
 
-            const manualTbl = computeAdPerfRows(manualDf, '_ad_bucket', 'AD TYPE');
-            const recOverallTbl = computeAdPerfRows(recDf, '_ad_bucket', 'AD TYPE');
-            const assetWiseTbl = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET');
-            const otherTbl = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE');
+            const manualTbl = computeAdPerfRows(manualDf, '_ad_bucket', 'AD TYPE', {
+              rawAdRows: enrichedFinalDf,
+              disableTrends: adDrillHasCustomDates,
+              filterPredicate: (r) => r._ad_bucket === 'Manual Ads',
+            });
+            const recOverallTbl = computeAdPerfRows(recDf, '_ad_bucket', 'AD TYPE', {
+              rawAdRows: enrichedFinalDf,
+              disableTrends: adDrillHasCustomDates,
+              filterPredicate: (r) => r._ad_bucket === 'Recommendation Ads',
+            });
+            const assetWiseTbl = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET', {
+              rawAdRows: enrichedFinalDf,
+              disableTrends: adDrillHasCustomDates,
+              filterPredicate: (r) => r._ad_bucket === 'Recommendation Ads',
+            });
+            const otherTbl = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE', {
+              rawAdRows: enrichedFinalDf,
+              disableTrends: adDrillHasCustomDates,
+              filterPredicate: (r) =>
+                r._ad_bucket !== 'Manual Ads' && r._ad_bucket !== 'Recommendation Ads',
+            });
 
             const hasAnyDrillRows = manualDf.length > 0 || recDf.length > 0 || otherDf.length > 0;
 
@@ -2284,7 +2404,11 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               return <div className="notice-info">Campaign Name column not found in uploaded ad data.</div>;
             }
 
-            const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME');
+            const adDrillHasCustomDates = Boolean(adDrillStartDate || adDrillEndDate);
+            const campOverviewTbl = computeAdPerfRows(adDrillDf, campCol, 'CAMPAIGN NAME', {
+              rawAdRows: enrichedFinalDf,
+              disableTrends: adDrillHasCustomDates,
+            });
             const campChoices = campOverviewTbl.rows
               .map((r) => String(r['CAMPAIGN NAME']))
               .filter((x) => x !== 'Grand Total');
@@ -2299,12 +2423,23 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               : [];
             const kwExpTbl =
               kwCol && cSub.length > 0
-                ? computeAdPerfRows(cSub, kwCol, 'KEYWORD')
+                ? computeAdPerfRows(cSub, kwCol, 'KEYWORD', {
+                    rawAdRows: enrichedFinalDf,
+                    disableTrends: adDrillHasCustomDates,
+                    filterPredicate: (r) =>
+                      String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp,
+                  })
                 : { kind: 'flat' as const, columns: [], rows: [] };
             const cRecSub = cSub.filter((r) => r._ad_bucket === 'Recommendation Ads');
             const cAssetTbl =
               cRecSub.length > 0
-                ? computeAdPerfRows(cRecSub, 'Asset_Clean', 'ASSET')
+                ? computeAdPerfRows(cRecSub, 'Asset_Clean', 'ASSET', {
+                    rawAdRows: enrichedFinalDf,
+                    disableTrends: adDrillHasCustomDates,
+                    filterPredicate: (r) =>
+                      String((r as Record<string, any>)[campCol] ?? '').trim() === activeCamp &&
+                      r._ad_bucket === 'Recommendation Ads',
+                  })
                 : { kind: 'flat' as const, columns: [], rows: [] };
 
             return (

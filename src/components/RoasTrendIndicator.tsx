@@ -19,16 +19,7 @@ export const RoasTrendIndicator: React.FC<RoasTrendIndicatorProps> = ({ trend })
 
   const isUp = trend.dir === 'up';
   const sign = trend.delta > 0 ? '+' : '';
-  const pct =
-    trend.pctChange !== undefined
-      ? trend.pctChange
-      : trend.prevRoas > 0
-        ? ((trend.currRoas - trend.prevRoas) / trend.prevRoas) * 100
-        : null;
-  const hasPct = pct !== null && Number.isFinite(pct) && Math.abs(pct) >= 0.05;
-  const pctText = hasPct ? `${pct! > 0 ? '+' : ''}${pct!.toFixed(1)}%` : '';
-
-  const tooltip = `${trend.currMonth}: ${formatTrendNum(trend.currRoas, trend.isIntegerMetric)} vs ${trend.prevMonth}: ${formatTrendNum(trend.prevRoas, trend.isIntegerMetric)} (${sign}${formatTrendNum(trend.delta, trend.isIntegerMetric)}${pctText ? `, ${pctText}` : ''})`;
+  const tooltip = `${trend.currMonth}: ${formatTrendNum(trend.currRoas, trend.isIntegerMetric)} vs ${trend.prevMonth}: ${formatTrendNum(trend.prevRoas, trend.isIntegerMetric)} (${sign}${formatTrendNum(trend.delta, trend.isIntegerMetric)})`;
 
   return (
     <span
@@ -50,19 +41,6 @@ export const RoasTrendIndicator: React.FC<RoasTrendIndicatorProps> = ({ trend })
           <path d="M5 8.75L0.8 1.75H9.2L5 8.75Z" fill="#DC2626" />
         )}
       </svg>
-      {hasPct && (
-        <span
-          aria-hidden="true"
-          className="ml-0.5 font-normal tabular-nums leading-none select-none"
-          style={{
-            fontSize: '8.5px',
-            color: '#94A3B8',
-            opacity: 0.72,
-          }}
-        >
-          {pctText}
-        </span>
-      )}
     </span>
   );
 };

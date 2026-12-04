@@ -858,49 +858,53 @@ export const DataTable: React.FC<DataTableProps> = ({
                       const cIdx = mIdx + 1;
                       const isSel = selectedCells.has(cellKey(rIdx, cIdx));
                       let roasTrend: RoasTrendMeta | null = null;
-                      const currMetricUpper = col.metric.toUpperCase();
-                      if (table.months.length >= 2) {
-                        const monthPos = table.months.indexOf(col.month);
-                        if (monthPos >= 1) {
-                          const prevMonth = table.months[monthPos - 1];
-                          const currSpends = Number(row.values[`${col.month}__Spends`] ?? 0);
-                          const prevSpends = Number(row.values[`${prevMonth}__Spends`] ?? 0);
-                          if (currMetricUpper === 'ROAS') {
-                            const currRoas = round2(Number(row.values[col.key] ?? 0));
-                            const prevRoas = round2(Number(row.values[`${prevMonth}__ROAS`] ?? 0));
-                            if (currSpends > 0 && (prevSpends > 0 || prevRoas > 0)) {
-                              const delta = round2(currRoas - prevRoas);
-                              if (delta !== 0) {
-                                roasTrend = {
-                                  dir: delta > 0 ? 'up' : 'down',
-                                  prevRoas,
-                                  currRoas,
-                                  delta,
-                                  prevMonth,
-                                  currMonth: col.month,
-                                  pctChange: prevRoas > 0 ? round2(((currRoas - prevRoas) / prevRoas) * 100) : null,
-                                };
+                      if (table.cellTrends !== undefined) {
+                        roasTrend = table.cellTrends[row.indexValue]?.[col.key] ?? null;
+                      } else {
+                        const currMetricUpper = col.metric.toUpperCase();
+                        if (table.months.length >= 2) {
+                          const monthPos = table.months.indexOf(col.month);
+                          if (monthPos >= 1) {
+                            const prevMonth = table.months[monthPos - 1];
+                            const currSpends = Number(row.values[`${col.month}__Spends`] ?? 0);
+                            const prevSpends = Number(row.values[`${prevMonth}__Spends`] ?? 0);
+                            if (currMetricUpper === 'ROAS') {
+                              const currRoas = round2(Number(row.values[col.key] ?? 0));
+                              const prevRoas = round2(Number(row.values[`${prevMonth}__ROAS`] ?? 0));
+                              if (currSpends > 0 && (prevSpends > 0 || prevRoas > 0)) {
+                                const delta = round2(currRoas - prevRoas);
+                                if (delta !== 0) {
+                                  roasTrend = {
+                                    dir: delta > 0 ? 'up' : 'down',
+                                    prevRoas,
+                                    currRoas,
+                                    delta,
+                                    prevMonth,
+                                    currMonth: col.month,
+                                    pctChange: prevRoas > 0 ? round2(((currRoas - prevRoas) / prevRoas) * 100) : null,
+                                  };
+                                }
                               }
-                            }
-                          } else if (currMetricUpper === 'SALES' || currMetricUpper === 'ORDERS') {
-                            const isInt = currMetricUpper === 'ORDERS';
-                            const currVal = Number(row.values[col.key] ?? 0);
-                            const prevVal = Number(row.values[`${prevMonth}__${col.metric}`] ?? 0);
-                            if (prevVal > 0 && currVal > 0) {
-                              const prevRounded = isInt ? Math.round(prevVal) : round2(prevVal);
-                              const currRounded = isInt ? Math.round(currVal) : round2(currVal);
-                              const delta = isInt ? currRounded - prevRounded : round2(currRounded - prevRounded);
-                              if (delta !== 0) {
-                                roasTrend = {
-                                  dir: delta > 0 ? 'up' : 'down',
-                                  prevRoas: prevRounded,
-                                  currRoas: currRounded,
-                                  delta,
-                                  prevMonth,
-                                  currMonth: col.month,
-                                  pctChange: round2(((currVal - prevVal) / prevVal) * 100),
-                                  isIntegerMetric: isInt,
-                                };
+                            } else if (currMetricUpper === 'SALES' || currMetricUpper === 'ORDERS') {
+                              const isInt = currMetricUpper === 'ORDERS';
+                              const currVal = Number(row.values[col.key] ?? 0);
+                              const prevVal = Number(row.values[`${prevMonth}__${col.metric}`] ?? 0);
+                              if (prevVal > 0 && currVal > 0) {
+                                const prevRounded = isInt ? Math.round(prevVal) : round2(prevVal);
+                                const currRounded = isInt ? Math.round(currVal) : round2(currVal);
+                                const delta = isInt ? currRounded - prevRounded : round2(currRounded - prevRounded);
+                                if (delta !== 0) {
+                                  roasTrend = {
+                                    dir: delta > 0 ? 'up' : 'down',
+                                    prevRoas: prevRounded,
+                                    currRoas: currRounded,
+                                    delta,
+                                    prevMonth,
+                                    currMonth: col.month,
+                                    pctChange: round2(((currVal - prevVal) / prevVal) * 100),
+                                    isIntegerMetric: isInt,
+                                  };
+                                }
                               }
                             }
                           }

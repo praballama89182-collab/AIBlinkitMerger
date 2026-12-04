@@ -1,5 +1,11 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
-import { computeMoMRoasTrend, computeValueTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import {
+  computeMoMRoasTrendForPair,
+  computeValueTrend,
+  getCalendarMonthsAsc,
+  getPriorRawMonth,
+  round2,
+} from './analytics';
 import { formatDateYmd } from './parsers';
 
 export interface KeywordCampaignChild {
@@ -162,8 +168,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
     });
   }
 
+  const rawMonthsAsc = getCalendarMonthsAsc(adRows);
   const scopedMonths = getCalendarMonthsAsc(scopedRows);
-  const hasMultiMonth = scopedMonths.length >= 2;
+  const hasCustomDates = Boolean(startDate || endDate);
+  const currM =
+    !hasCustomDates && scopedMonths.length > 0 ? scopedMonths[scopedMonths.length - 1] : '';
+  const prevM = currM ? getPriorRawMonth(rawMonthsAsc, currM) : null;
+  const hasTrendPair = prevM !== null;
 
   interface AccStats {
     impressions: number;
@@ -173,7 +184,6 @@ export function buildKeywordCannibalizationAnalytics(params: {
     adOrders: number;
     mvpSum: number;
     mvpCount: number;
-    monthStats: Map<string, { spends: number; sales: number; orders: number }>;
   }
 
   interface KwBucket extends AccStats {
@@ -202,7 +212,6 @@ export function buildKeywordCannibalizationAnalytics(params: {
         adOrders: 0,
         mvpSum: 0,
         mvpCount: 0,
-        monthStats: new Map(),
         displayCounts: new Map<string, number>(),
         campaigns: new Map<string, AccStats>(),
       });
@@ -220,13 +229,6 @@ export function buildKeywordCannibalizationAnalytics(params: {
       totMvpSum += r._most_viewed_position;
       totMvpCount += 1;
     }
-    if (hasMultiMonth && r.Month) {
-      const mAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-      mAcc.spends += r._budget_consumed;
-      mAcc.sales += r._sales;
-      mAcc.orders += r._orders;
-      kb.monthStats.set(r.Month, mAcc);
-    }
 
     // Track display casing weighted by spend (plus 0.01 so zero-spend rows still pick a label)
     kb.displayCounts.set(rawKw, (kb.displayCounts.get(rawKw) ?? 0) + r._budget_consumed + 0.01);
@@ -240,7 +242,6 @@ export function buildKeywordCannibalizationAnalytics(params: {
         adOrders: 0,
         mvpSum: 0,
         mvpCount: 0,
-        monthStats: new Map(),
       });
     }
     const cb = kb.campaigns.get(campName)!;
@@ -253,12 +254,37 @@ export function buildKeywordCannibalizationAnalytics(params: {
       cb.mvpSum += r._most_viewed_position;
       cb.mvpCount += 1;
     }
-    if (hasMultiMonth && r.Month) {
-      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+  }
+
+  type PairAgg = { spends: number; sales: number; orders: number };
+  const kwMonthStats = new Map<string, Map<string, PairAgg>>();
+  const kwCampMonthStats = new Map<string, Map<string, PairAgg>>();
+
+  if (hasTrendPair && prevM) {
+    for (const r of adRows) {
+      if (r.Month !== prevM && r.Month !== currM) continue;
+      const rawKw = r[kwCol] != null ? String(r[kwCol]).trim() : '';
+      if (isInvalidKeyword(rawKw)) continue;
+      const rawCamp = r[campCol] != null ? String(r[campCol]).trim() : '';
+      const campName = isInvalidKeyword(rawCamp) ? 'Unspecified Campaign' : rawCamp;
+      const kwKey = rawKw.toLowerCase().replace(/\s+/g, ' ');
+
+      if (!kwMonthStats.has(kwKey)) kwMonthStats.set(kwKey, new Map());
+      const kMap = kwMonthStats.get(kwKey)!;
+      const kAcc = kMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      kAcc.spends += r._budget_consumed;
+      kAcc.sales += r._sales;
+      kAcc.orders += r._orders;
+      kMap.set(r.Month, kAcc);
+
+      const compositeKey = `${kwKey}|||${campName}`;
+      if (!kwCampMonthStats.has(compositeKey)) kwCampMonthStats.set(compositeKey, new Map());
+      const cMap = kwCampMonthStats.get(compositeKey)!;
+      const cAcc = cMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
       cAcc.spends += r._budget_consumed;
       cAcc.sales += r._sales;
       cAcc.orders += r._orders;
-      cb.monthStats.set(r.Month, cAcc);
+      cMap.set(r.Month, cAcc);
     }
   }
 
@@ -297,10 +323,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
         const cAvgMvp = c.mvpCount > 0 ? round2(c.mvpSum / c.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((cSpends / totSpends) * 100) : 0;
 
-        const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
-        const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
-        const prevCb = hasMultiMonth ? c.monthStats.get(prevM) : undefined;
-        const currCb = hasMultiMonth ? c.monthStats.get(currM) : undefined;
+        const cMonthMap = hasTrendPair ? kwCampMonthStats.get(`${key}|||${campaign}`) : undefined;
+        const prevCb = hasTrendPair && prevM ? cMonthMap?.get(prevM) : undefined;
+        const currCb = hasTrendPair && prevM ? cMonthMap?.get(currM) : undefined;
 
         return {
           campaign,
@@ -310,13 +335,16 @@ export function buildKeywordCannibalizationAnalytics(params: {
           spends: cSpends,
           adSales: cSales,
           adRoas: cRoas,
-          roasTrend: hasMultiMonth ? computeMoMRoasTrend(c.monthStats, scopedMonths) : null,
+          roasTrend:
+            hasTrendPair && prevM
+              ? computeMoMRoasTrendForPair(prevCb, currCb, prevM, currM)
+              : null,
           salesTrend:
-            hasMultiMonth && prevCb && currCb
+            hasTrendPair && prevM && prevCb && currCb
               ? computeValueTrend(prevCb.sales, currCb.sales, prevM, currM)
               : null,
           ordersTrend:
-            hasMultiMonth && prevCb && currCb
+            hasTrendPair && prevM && prevCb && currCb
               ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
               : null,
           adOrders: cOrds,
@@ -356,10 +384,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
           ? 'Overlap (2)'
           : 'Single Campaign';
 
-    const prevM = hasMultiMonth ? scopedMonths[scopedMonths.length - 2] : '';
-    const currM = hasMultiMonth ? scopedMonths[scopedMonths.length - 1] : '';
-    const prevKb = hasMultiMonth ? kb.monthStats.get(prevM) : undefined;
-    const currKb = hasMultiMonth ? kb.monthStats.get(currM) : undefined;
+    const kMonthMap = hasTrendPair ? kwMonthStats.get(key) : undefined;
+    const prevKb = hasTrendPair && prevM ? kMonthMap?.get(prevM) : undefined;
+    const currKb = hasTrendPair && prevM ? kMonthMap?.get(currM) : undefined;
 
     entries.push({
       key,
@@ -373,13 +400,16 @@ export function buildKeywordCannibalizationAnalytics(params: {
       spends: totSpends,
       adSales: totSales,
       adRoas: totRoas,
-      roasTrend: hasMultiMonth ? computeMoMRoasTrend(kb.monthStats, scopedMonths) : null,
+      roasTrend:
+        hasTrendPair && prevM
+          ? computeMoMRoasTrendForPair(prevKb, currKb, prevM, currM)
+          : null,
       salesTrend:
-        hasMultiMonth && prevKb && currKb
+        hasTrendPair && prevM && prevKb && currKb
           ? computeValueTrend(prevKb.sales, currKb.sales, prevM, currM)
           : null,
       ordersTrend:
-        hasMultiMonth && prevKb && currKb
+        hasTrendPair && prevM && prevKb && currKb
           ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
           : null,
       adOrders: totOrds,

@@ -71,15 +71,12 @@ export function computeValueTrend(
   };
 }
 
-export function computeMoMRoasTrend(
-  monthStats: Map<string, { spends: number; sales: number }>,
-  monthsAsc: string[]
+export function computeMoMRoasTrendForPair(
+  prev: { spends: number; sales: number } | undefined,
+  curr: { spends: number; sales: number } | undefined,
+  prevMonth: string,
+  currMonth: string
 ): RoasTrendMeta | null {
-  if (monthsAsc.length < 2) return null;
-  const currMonth = monthsAsc[monthsAsc.length - 1];
-  const prevMonth = monthsAsc[monthsAsc.length - 2];
-  const prev = monthStats.get(prevMonth);
-  const curr = monthStats.get(currMonth);
   if (!prev || !curr || prev.spends <= 0 || curr.spends <= 0) return null;
   const prevRoas = round2(prev.sales / prev.spends);
   const currRoas = round2(curr.sales / curr.spends);
@@ -95,6 +92,21 @@ export function computeMoMRoasTrend(
     currMonth,
     pctChange,
   };
+}
+
+export function computeMoMRoasTrend(
+  monthStats: Map<string, { spends: number; sales: number }>,
+  monthsAsc: string[]
+): RoasTrendMeta | null {
+  if (monthsAsc.length < 2) return null;
+  const currMonth = monthsAsc[monthsAsc.length - 1];
+  const prevMonth = monthsAsc[monthsAsc.length - 2];
+  return computeMoMRoasTrendForPair(
+    monthStats.get(prevMonth),
+    monthStats.get(currMonth),
+    prevMonth,
+    currMonth
+  );
 }
 
 export function getCalendarMonthsAsc(
@@ -117,6 +129,12 @@ export function getCalendarMonthsAsc(
   return Array.from(rankMap.entries())
     .sort((a, b) => a[1] - b[1] || (MONTH_ORDER_ASC[a[0]] ?? 99) - (MONTH_ORDER_ASC[b[0]] ?? 99))
     .map(([m]) => m);
+}
+
+export function getPriorRawMonth(rawMonthsAsc: string[], targetMonth: string): string | null {
+  if (!targetMonth) return null;
+  const idx = rawMonthsAsc.indexOf(targetMonth);
+  return idx >= 1 ? rawMonthsAsc[idx - 1] : null;
 }
 
 export function countOrders(rows: DataRow[]): number {
@@ -481,7 +499,9 @@ export function createMonthlySummaryDaywiseTable(
 export function createMomComparisonTable(
   adRows: AdRow[],
   entityCol: string | null,
-  selectedMonths?: string[]
+  selectedMonths?: string[],
+  rawAdRows?: AdRow[],
+  disableTrends = false
 ): MultiIndexPivotTable | null {
   if (!entityCol) return null;
   const hasEntity = adRows.some((r) => Object.prototype.hasOwnProperty.call(r, entityCol));
@@ -624,6 +644,110 @@ export function createMomComparisonTable(
   }
   rows.push({ indexValue: 'Grand Total', values: gtValues });
 
+  const cellTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  if (!disableTrends) {
+    const rawSource = rawAdRows ?? adRows;
+    const rawMonthsAsc = getCalendarMonthsAsc(rawSource);
+    const priorMonthsNeeded = new Set<string>();
+    const monthPrevMap = new Map<string, string>();
+    for (const m of months) {
+      const prevM = getPriorRawMonth(rawMonthsAsc, m);
+      if (prevM) {
+        priorMonthsNeeded.add(prevM);
+        monthPrevMap.set(m, prevM);
+      }
+    }
+
+    if (monthPrevMap.size > 0) {
+      type TrendStats = { spends: number; sales: number; orders: number };
+      const rawEntityStats = new Map<string, Map<string, TrendStats>>();
+      const rawGtStats = new Map<string, TrendStats>();
+
+      for (const r of rawSource) {
+        if (!r.Month || !priorMonthsNeeded.has(r.Month)) continue;
+        if (r[entityCol] === null || r[entityCol] === undefined || String(r[entityCol]).trim() === '') {
+          continue;
+        }
+        if (isKeywordEntity && isInvalidKeywordValue(r[entityCol])) continue;
+        const entity = String(r[entityCol]);
+        if (!rawEntityStats.has(entity)) rawEntityStats.set(entity, new Map());
+        const mMap = rawEntityStats.get(entity)!;
+        const eAcc = mMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        eAcc.spends += r._budget_consumed;
+        eAcc.sales += r._sales;
+        eAcc.orders += r._orders;
+        mMap.set(r.Month, eAcc);
+
+        const gAcc = rawGtStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        gAcc.spends += r._budget_consumed;
+        gAcc.sales += r._sales;
+        gAcc.orders += r._orders;
+        rawGtStats.set(r.Month, gAcc);
+      }
+
+      const computeCellSet = (
+        rowKey: string,
+        getCurr: (m: string) => TrendStats | undefined,
+        getPrev: (m: string) => TrendStats | undefined
+      ) => {
+        const rec: Record<string, RoasTrendMeta> = {};
+        for (const m of months) {
+          const prevM = monthPrevMap.get(m);
+          if (!prevM) continue;
+          const prevSt = getPrev(prevM);
+          const currSt = getCurr(m);
+          if (!prevSt || !currSt) continue;
+          const roasT = computeMoMRoasTrendForPair(prevSt, currSt, prevM, m);
+          if (roasT) rec[`${m}__ROAS`] = roasT;
+          const salesT = computeValueTrend(prevSt.sales, currSt.sales, prevM, m);
+          if (salesT) rec[`${m}__Sales`] = salesT;
+          const ordersT = computeValueTrend(prevSt.orders, currSt.orders, prevM, m, true);
+          if (ordersT) rec[`${m}__Orders`] = ordersT;
+        }
+        if (Object.keys(rec).length > 0) {
+          cellTrends[rowKey] = rec;
+        }
+      };
+
+      for (const entity of sortedEntities) {
+        const eWorkingMap = byEntityMonth.get(entity);
+        const eRawMap = rawEntityStats.get(entity);
+        computeCellSet(
+          entity,
+          (m) => {
+            const w = eWorkingMap?.get(m);
+            return w ? { spends: w.spends, sales: w.sales, orders: w.orders } : undefined;
+          },
+          (pm) => {
+            const w = eWorkingMap?.get(pm);
+            if (w) return { spends: w.spends, sales: w.sales, orders: w.orders };
+            return eRawMap?.get(pm);
+          }
+        );
+      }
+
+      computeCellSet(
+        'Grand Total',
+        (m) => {
+          const sp = Number(gtValues[`${m}__Spends`] ?? 0);
+          const sa = Number(gtValues[`${m}__Sales`] ?? 0);
+          const or = Number(gtValues[`${m}__Orders`] ?? 0);
+          return sp > 0 || sa > 0 ? { spends: sp, sales: sa, orders: or } : undefined;
+        },
+        (pm) => {
+          if (gtValues[`${pm}__Spends`] !== undefined) {
+            return {
+              spends: Number(gtValues[`${pm}__Spends`] ?? 0),
+              sales: Number(gtValues[`${pm}__Sales`] ?? 0),
+              orders: Number(gtValues[`${pm}__Orders`] ?? 0),
+            };
+          }
+          return rawGtStats.get(pm);
+        }
+      );
+    }
+  }
+
   return {
     kind: 'multi',
     indexName: entityCol.toUpperCase(),
@@ -631,6 +755,7 @@ export function createMomComparisonTable(
     metricsOrder,
     columns,
     rows,
+    cellTrends,
   };
 }
 
@@ -855,10 +980,17 @@ export function createDailyTrackerTable(
   return { kind: 'flat', columns, rows };
 }
 
+export interface AdPerfTrendContext {
+  rawAdRows: AdRow[];
+  disableTrends?: boolean;
+  filterPredicate?: (r: AdRow) => boolean;
+}
+
 export function computeAdPerfRows(
   rowsSub: AdRow[],
   groupCol: string,
-  labelCol = 'ITEM'
+  labelCol = 'ITEM',
+  trendContext?: AdPerfTrendContext
 ): FlatTable {
   if (rowsSub.length === 0) return { kind: 'flat', columns: [], rows: [] };
   const hasCol = rowsSub.some((r) => Object.prototype.hasOwnProperty.call(r, groupCol));
@@ -896,9 +1028,45 @@ export function computeAdPerfRows(
   ];
 
   const distinctMonths = getCalendarMonthsAsc(rowsSub);
-  const hasMultiMonth = distinctMonths.length >= 2;
+  const rawSource = trendContext?.rawAdRows ?? rowsSub;
+  const rawMonthsAsc = getCalendarMonthsAsc(rawSource);
+  const currM =
+    !trendContext?.disableTrends && distinctMonths.length > 0
+      ? distinctMonths[distinctMonths.length - 1]
+      : '';
+  const prevM = currM ? getPriorRawMonth(rawMonthsAsc, currM) : null;
+  const hasTrendPair = prevM !== null;
+
   const roasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
-  const grandMonthStats = new Map<string, { spends: number; sales: number; orders: number }>();
+  type TrendAgg = { spends: number; sales: number; orders: number };
+  const rawMonthEntityMap = new Map<string, Map<string, TrendAgg>>();
+  const grandMonthStats = new Map<string, TrendAgg>();
+
+  if (hasTrendPair && prevM) {
+    for (const r of rawSource) {
+      if (r.Month !== prevM && r.Month !== currM) continue;
+      if (trendContext?.filterPredicate && !trendContext.filterPredicate(r)) continue;
+      const raw = r[groupCol];
+      if (isKeywordGroup && isInvalidKeywordValue(raw)) continue;
+      const lbl =
+        raw !== null && raw !== undefined && String(raw).trim() !== ''
+          ? String(raw).trim()
+          : 'Unspecified';
+      if (!rawMonthEntityMap.has(lbl)) rawMonthEntityMap.set(lbl, new Map());
+      const eMap = rawMonthEntityMap.get(lbl)!;
+      const eAcc = eMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      eAcc.spends += r._budget_consumed;
+      eAcc.sales += r._sales;
+      eAcc.orders += r._orders;
+      eMap.set(r.Month, eAcc);
+
+      const gtAcc = grandMonthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      gtAcc.spends += r._budget_consumed;
+      gtAcc.sales += r._sales;
+      gtAcc.orders += r._orders;
+      grandMonthStats.set(r.Month, gtAcc);
+    }
+  }
 
   let totPosSum = 0;
   let totPosCount = 0;
@@ -921,28 +1089,12 @@ export function computeAdPerfRows(
     totPosCount += posRows.length;
     const avgMvp = posRows.length > 0 ? round2(posSum / posRows.length) : '—';
 
-    if (hasMultiMonth) {
-      const mStats = new Map<string, { spends: number; sales: number; orders: number }>();
-      for (const r of g) {
-        if (!r.Month) continue;
-        const mAcc = mStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-        mAcc.spends += r._budget_consumed;
-        mAcc.sales += r._sales;
-        mAcc.orders += r._orders;
-        mStats.set(r.Month, mAcc);
-
-        const gtAcc = grandMonthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-        gtAcc.spends += r._budget_consumed;
-        gtAcc.sales += r._sales;
-        gtAcc.orders += r._orders;
-        grandMonthStats.set(r.Month, gtAcc);
-      }
-      const prevM = distinctMonths[distinctMonths.length - 2];
-      const currM = distinctMonths[distinctMonths.length - 1];
-      const prevBucket = mStats.get(prevM);
-      const currBucket = mStats.get(currM);
+    if (hasTrendPair && prevM) {
+      const mStats = rawMonthEntityMap.get(lbl);
+      const prevBucket = mStats?.get(prevM);
+      const currBucket = mStats?.get(currM);
       const rowTrendMap: Record<string, RoasTrendMeta> = {};
-      const roasT = computeMoMRoasTrend(mStats, distinctMonths);
+      const roasT = computeMoMRoasTrendForPair(prevBucket, currBucket, prevM, currM);
       if (roasT) rowTrendMap['Ad ROAS'] = roasT;
       if (prevBucket && currBucket) {
         const salesT = computeValueTrend(prevBucket.sales, currBucket.sales, prevM, currM);
@@ -1004,13 +1156,11 @@ export function computeAdPerfRows(
     if (isKeywordGroup) {
       totalRow['Avg MVP'] = totPosCount > 0 ? round2(totPosSum / totPosCount) : '—';
     }
-    if (hasMultiMonth) {
-      const prevM = distinctMonths[distinctMonths.length - 2];
-      const currM = distinctMonths[distinctMonths.length - 1];
+    if (hasTrendPair && prevM) {
       const prevGt = grandMonthStats.get(prevM);
       const currGt = grandMonthStats.get(currM);
       const gtMap: Record<string, RoasTrendMeta> = {};
-      const gtTrend = computeMoMRoasTrend(grandMonthStats, distinctMonths);
+      const gtTrend = computeMoMRoasTrendForPair(prevGt, currGt, prevM, currM);
       if (gtTrend) gtMap['Ad ROAS'] = gtTrend;
       if (prevGt && currGt) {
         const gtSalesT = computeValueTrend(prevGt.sales, currGt.sales, prevM, currM);
@@ -1237,11 +1387,13 @@ export function buildRegionCityAnalytics(
 
   const scoped = selState === 'All Regions' ? enriched : enriched.filter((x) => x.region === selState);
 
-  const geoMonthsAsc =
-    selCityMonth === 'All Months' ? getCalendarMonthsAsc(monthFiltered) : [];
-  const hasGeoMultiMonth = geoMonthsAsc.length >= 2;
-  const geoPrevM = hasGeoMultiMonth ? geoMonthsAsc[geoMonthsAsc.length - 2] : '';
-  const geoCurrM = hasGeoMultiMonth ? geoMonthsAsc[geoMonthsAsc.length - 1] : '';
+  const rawSalesMonthsAsc = getCalendarMonthsAsc(masterSalesDf);
+  const geoCurrM =
+    selCityMonth === 'All Months'
+      ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+      : selCityMonth;
+  const geoPrevM = geoCurrM ? getPriorRawMonth(rawSalesMonthsAsc, geoCurrM) : null;
+  const hasGeoMultiMonth = geoPrevM !== null;
 
   type GeoMonthPair = { prevSales: number; currSales: number; prevUnits: number; currUnits: number };
   const addGeoMonthSample = (
@@ -1251,7 +1403,7 @@ export function buildRegionCityAnalytics(
     sales: number,
     qty: number
   ) => {
-    if (!hasGeoMultiMonth || !month) return;
+    if (!hasGeoMultiMonth || !geoPrevM || !month) return;
     if (month !== geoPrevM && month !== geoCurrM) return;
     const acc = map.get(key) ?? { prevSales: 0, currSales: 0, prevUnits: 0, currUnits: 0 };
     if (month === geoPrevM) {
@@ -1273,25 +1425,46 @@ export function buildRegionCityAnalytics(
   const prodMonthMap = new Map<string, GeoMonthPair>();
   const mrpMonthMap = new Map<string, GeoMonthPair>();
 
-  if (hasGeoMultiMonth) {
-    for (const x of scoped) {
-      const m = x.row.Month;
-      if (m === geoPrevM) {
-        ovGeoPrevSales += x.sales;
-        ovGeoPrevUnits += x.qty;
-      } else if (m === geoCurrM) {
-        ovGeoCurrSales += x.sales;
-        ovGeoCurrUnits += x.qty;
+  if (hasGeoMultiMonth && geoPrevM) {
+    for (const r of masterSalesDf) {
+      const m = r.Month;
+      if (m !== geoPrevM && m !== geoCurrM) continue;
+      const region = stateCol
+        ? toTitle(String(r[stateCol] ?? 'Unspecified').trim() || 'Unspecified')
+        : 'All Regions';
+      if (selState !== 'All Regions' && region !== selState) continue;
+      const city = cityCol
+        ? toTitle(String(r[cityCol] ?? 'Unspecified').trim() || 'Unspecified')
+        : 'All Cities';
+      let product = 'Unknown';
+      if (prodCol) {
+        const rawP =
+          r[prodCol] != null && String(r[prodCol]).trim() !== '' ? String(r[prodCol]).trim() : 'Unknown';
+        const idStr = itemIdCol && r[itemIdCol] != null ? String(r[itemIdCol]).trim() : '';
+        product = (idStr && canonMap.get(idStr)) || rawP;
       }
-      addGeoMonthSample(regMonthMap, x.region, m, x.sales, x.qty);
-      addGeoMonthSample(cityMonthMap, `${x.region}|||${x.city}`, m, x.sales, x.qty);
-      addGeoMonthSample(prodMonthMap, `${x.region}|||${x.city}|||${x.product}`, m, x.sales, x.qty);
+      let mrpLabel = 'N/A';
+      if (mrpCol) {
+        const parsed = Number(r[mrpCol]);
+        mrpLabel = formatMrpLabel(Number.isFinite(parsed) ? parsed : 0);
+      }
+
+      if (m === geoPrevM) {
+        ovGeoPrevSales += r._gross_amt;
+        ovGeoPrevUnits += r._qty;
+      } else if (m === geoCurrM) {
+        ovGeoCurrSales += r._gross_amt;
+        ovGeoCurrUnits += r._qty;
+      }
+      addGeoMonthSample(regMonthMap, region, m, r._gross_amt, r._qty);
+      addGeoMonthSample(cityMonthMap, `${region}|||${city}`, m, r._gross_amt, r._qty);
+      addGeoMonthSample(prodMonthMap, `${region}|||${city}|||${product}`, m, r._gross_amt, r._qty);
       addGeoMonthSample(
         mrpMonthMap,
-        `${x.region}|||${x.city}|||${x.product}|||${x.mrpLabel}`,
+        `${region}|||${city}|||${product}|||${mrpLabel}`,
         m,
-        x.sales,
-        x.qty
+        r._gross_amt,
+        r._qty
       );
     }
   }
@@ -2274,11 +2447,13 @@ export function createSkuPerformanceTable(
 
   if (!prodCol) return { kind: 'flat', columns: [], rows: [] };
 
-  const skuMonthsAsc =
-    selectedMonth === 'All Months' ? getCalendarMonthsAsc(filtered) : [];
-  const hasSkuMultiMonth = skuMonthsAsc.length >= 2;
-  const skuPrevM = hasSkuMultiMonth ? skuMonthsAsc[skuMonthsAsc.length - 2] : '';
-  const skuCurrM = hasSkuMultiMonth ? skuMonthsAsc[skuMonthsAsc.length - 1] : '';
+  const rawSalesMonthsAsc = getCalendarMonthsAsc(salesRows);
+  const skuCurrM =
+    selectedMonth === 'All Months'
+      ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+      : selectedMonth;
+  const skuPrevM = skuCurrM ? getPriorRawMonth(rawSalesMonthsAsc, skuCurrM) : null;
+  const hasSkuMultiMonth = skuPrevM !== null;
 
   const q = searchQuery.trim().toLowerCase();
   const bySku = new Map<
@@ -2292,18 +2467,10 @@ export function createSkuPerformanceTable(
       count: number;
       units: number;
       sales: number;
-      prevSales: number;
-      currSales: number;
-      prevUnits: number;
-      currUnits: number;
     }
   >();
 
   let totalGrossSales = 0;
-  let totPrevSales = 0;
-  let totCurrSales = 0;
-  let totPrevUnits = 0;
-  let totCurrUnits = 0;
   for (const r of filtered) {
     const product =
       r[prodCol] != null && String(r[prodCol]).trim() !== '' ? String(r[prodCol]).trim() : 'Unknown';
@@ -2329,10 +2496,6 @@ export function createSkuPerformanceTable(
         count: 0,
         units: 0,
         sales: 0,
-        prevSales: 0,
-        currSales: 0,
-        prevUnits: 0,
-        currUnits: 0,
       });
     }
     const g = bySku.get(key)!;
@@ -2343,18 +2506,50 @@ export function createSkuPerformanceTable(
     g.units += r._qty;
     g.sales += r._gross_amt;
     totalGrossSales += r._gross_amt;
-    if (hasSkuMultiMonth && r.Month) {
+  }
+
+  const skuMonthPairMap = new Map<
+    string,
+    { prevSales: number; currSales: number; prevUnits: number; currUnits: number }
+  >();
+  let totPrevSales = 0;
+  let totCurrSales = 0;
+  let totPrevUnits = 0;
+  let totCurrUnits = 0;
+  if (hasSkuMultiMonth && skuPrevM) {
+    for (const r of salesRows) {
+      if (r.Month !== skuPrevM && r.Month !== skuCurrM) continue;
+      const product =
+        r[prodCol] != null && String(r[prodCol]).trim() !== '' ? String(r[prodCol]).trim() : 'Unknown';
+      const itemId =
+        itemIdCol && r[itemIdCol] != null && String(r[itemIdCol]).trim() !== ''
+          ? String(r[itemIdCol]).trim()
+          : '—';
+      if (q && !product.toLowerCase().includes(q) && !itemId.toLowerCase().includes(q)) continue;
+      let mrpLabel = 'N/A';
+      if (mrpCol && r[mrpCol] != null && r[mrpCol] !== '') {
+        const mNum = Number(r[mrpCol]);
+        mrpLabel = Number.isFinite(mNum) ? formatMrpLabel(mNum) : String(r[mrpCol]);
+      }
+      const key = `${product}|||${itemId}|||${mrpLabel}`;
+      const pair = skuMonthPairMap.get(key) ?? {
+        prevSales: 0,
+        currSales: 0,
+        prevUnits: 0,
+        currUnits: 0,
+      };
       if (r.Month === skuPrevM) {
-        g.prevSales += r._gross_amt;
-        g.prevUnits += r._qty;
+        pair.prevSales += r._gross_amt;
+        pair.prevUnits += r._qty;
         totPrevSales += r._gross_amt;
         totPrevUnits += r._qty;
-      } else if (r.Month === skuCurrM) {
-        g.currSales += r._gross_amt;
-        g.currUnits += r._qty;
+      } else {
+        pair.currSales += r._gross_amt;
+        pair.currUnits += r._qty;
         totCurrSales += r._gross_amt;
         totCurrUnits += r._qty;
       }
+      skuMonthPairMap.set(key, pair);
     }
   }
 
@@ -2363,13 +2558,16 @@ export function createSkuPerformanceTable(
     .map((g) => {
       const orders = orderCol ? g.ordersSet.size : g.count;
       const sales = round2(g.sales);
-      if (hasSkuMultiMonth) {
-        const tMap: Record<string, RoasTrendMeta> = {};
-        const sT = computeValueTrend(g.prevSales, g.currSales, skuPrevM, skuCurrM);
-        if (sT) tMap['GROSS SALES (₹)'] = sT;
-        const uT = computeValueTrend(g.prevUnits, g.currUnits, skuPrevM, skuCurrM, true);
-        if (uT) tMap['UNITS SOLD'] = uT;
-        if (Object.keys(tMap).length > 0) skuTrends[g.key] = tMap;
+      if (hasSkuMultiMonth && skuPrevM) {
+        const pair = skuMonthPairMap.get(g.key);
+        if (pair) {
+          const tMap: Record<string, RoasTrendMeta> = {};
+          const sT = computeValueTrend(pair.prevSales, pair.currSales, skuPrevM, skuCurrM);
+          if (sT) tMap['GROSS SALES (₹)'] = sT;
+          const uT = computeValueTrend(pair.prevUnits, pair.currUnits, skuPrevM, skuCurrM, true);
+          if (uT) tMap['UNITS SOLD'] = uT;
+          if (Object.keys(tMap).length > 0) skuTrends[g.key] = tMap;
+        }
       }
       return {
         __trendKey: g.key,
@@ -2435,12 +2633,44 @@ export function createCategoryPerformanceTables(
   let adCategoryTable: FlatTable = { kind: 'flat', columns: [], rows: [] };
 
   if (adCatCol) {
-    const adMonthsAsc = selectedMonth === 'All Months' ? getCalendarMonthsAsc(fAd) : [];
-    const hasAdMultiMonth = adMonthsAsc.length >= 2;
-    const adPrevM = hasAdMultiMonth ? adMonthsAsc[adMonthsAsc.length - 2] : '';
-    const adCurrM = hasAdMultiMonth ? adMonthsAsc[adMonthsAsc.length - 1] : '';
+    const rawAdMonthsAsc = getCalendarMonthsAsc(adRows);
+    const adCurrM =
+      selectedMonth === 'All Months'
+        ? rawAdMonthsAsc[rawAdMonthsAsc.length - 1] ?? ''
+        : selectedMonth;
+    const adPrevM = adCurrM ? getPriorRawMonth(rawAdMonthsAsc, adCurrM) : null;
+    const hasAdMultiMonth = adPrevM !== null;
     const adCatTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+    const rawMonthStatsMap = new Map<string, Map<string, { spends: number; sales: number; orders: number }>>();
     const gtMonthStats = new Map<string, { spends: number; sales: number; orders: number }>();
+
+    if (hasAdMultiMonth && adPrevM) {
+      for (const r of adRows) {
+        if (r.Month !== adPrevM && r.Month !== adCurrM) continue;
+        const cat =
+          r[adCatCol] != null && String(r[adCatCol]).trim() !== ''
+            ? String(r[adCatCol]).trim()
+            : 'Unspecified';
+        const sub =
+          adSubCol && r[adSubCol] != null && String(r[adSubCol]).trim() !== ''
+            ? String(r[adSubCol]).trim()
+            : '—';
+        const k = `${cat}|||${sub}`;
+        if (!rawMonthStatsMap.has(k)) rawMonthStatsMap.set(k, new Map());
+        const kMap = rawMonthStatsMap.get(k)!;
+        const mAcc = kMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        mAcc.spends += r._budget_consumed;
+        mAcc.sales += r._sales;
+        mAcc.orders += r._orders;
+        kMap.set(r.Month, mAcc);
+
+        const gtAcc = gtMonthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        gtAcc.spends += r._budget_consumed;
+        gtAcc.sales += r._sales;
+        gtAcc.orders += r._orders;
+        gtMonthStats.set(r.Month, gtAcc);
+      }
+    }
 
     const catMap = new Map<
       string,
@@ -2453,7 +2683,6 @@ export function createCategoryPerformanceTables(
         orders: number;
         spends: number;
         sales: number;
-        monthStats: Map<string, { spends: number; sales: number; orders: number }>;
       }
     >();
     for (const r of fAd) {
@@ -2476,7 +2705,6 @@ export function createCategoryPerformanceTables(
           orders: 0,
           spends: 0,
           sales: 0,
-          monthStats: new Map(),
         });
       }
       const g = catMap.get(k)!;
@@ -2485,31 +2713,19 @@ export function createCategoryPerformanceTables(
       g.orders += r._orders;
       g.spends += r._budget_consumed;
       g.sales += r._sales;
-      if (hasAdMultiMonth && r.Month) {
-        const mAcc = g.monthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-        mAcc.spends += r._budget_consumed;
-        mAcc.sales += r._sales;
-        mAcc.orders += r._orders;
-        g.monthStats.set(r.Month, mAcc);
-
-        const gtAcc = gtMonthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
-        gtAcc.spends += r._budget_consumed;
-        gtAcc.sales += r._sales;
-        gtAcc.orders += r._orders;
-        gtMonthStats.set(r.Month, gtAcc);
-      }
     }
 
     const rows: DataRow[] = Array.from(catMap.values())
       .map((g) => {
         const spends = round2(g.spends);
         const sales = round2(g.sales);
-        if (hasAdMultiMonth) {
+        if (hasAdMultiMonth && adPrevM) {
+          const mStats = rawMonthStatsMap.get(g.k);
+          const prevB = mStats?.get(adPrevM);
+          const currB = mStats?.get(adCurrM);
           const tMap: Record<string, RoasTrendMeta> = {};
-          const rT = computeMoMRoasTrend(g.monthStats, adMonthsAsc);
+          const rT = computeMoMRoasTrendForPair(prevB, currB, adPrevM, adCurrM);
           if (rT) tMap['Ad ROAS'] = rT;
-          const prevB = g.monthStats.get(adPrevM);
-          const currB = g.monthStats.get(adCurrM);
           if (prevB && currB) {
             const sT = computeValueTrend(prevB.sales, currB.sales, adPrevM, adCurrM);
             if (sT) tMap['Ad Sales'] = sT;
@@ -2553,12 +2769,12 @@ export function createCategoryPerformanceTables(
         'Ad Orders': totOrders,
         ACOS: `${(totSales > 0 ? round2((totSpends / totSales) * 100) : 0).toFixed(2)}%`,
       });
-      if (hasAdMultiMonth) {
+      if (hasAdMultiMonth && adPrevM) {
         const gtMap: Record<string, RoasTrendMeta> = {};
-        const gtR = computeMoMRoasTrend(gtMonthStats, adMonthsAsc);
-        if (gtR) gtMap['Ad ROAS'] = gtR;
         const prevG = gtMonthStats.get(adPrevM);
         const currG = gtMonthStats.get(adCurrM);
+        const gtR = computeMoMRoasTrendForPair(prevG, currG, adPrevM, adCurrM);
+        if (gtR) gtMap['Ad ROAS'] = gtR;
         if (prevG && currG) {
           const gtS = computeValueTrend(prevG.sales, currG.sales, adPrevM, adCurrM);
           if (gtS) gtMap['Ad Sales'] = gtS;
@@ -2596,10 +2812,13 @@ export function createCategoryPerformanceTables(
   let salesCategoryTable: FlatTable = { kind: 'flat', columns: [], rows: [] };
 
   if (salesCatCol && fSales.length > 0) {
-    const salesMonthsAsc = selectedMonth === 'All Months' ? getCalendarMonthsAsc(fSales) : [];
-    const hasSalesMultiMonth = salesMonthsAsc.length >= 2;
-    const sPrevM = hasSalesMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 2] : '';
-    const sCurrM = hasSalesMultiMonth ? salesMonthsAsc[salesMonthsAsc.length - 1] : '';
+    const rawSalesMonthsAsc = getCalendarMonthsAsc(salesRows);
+    const sCurrM =
+      selectedMonth === 'All Months'
+        ? rawSalesMonthsAsc[rawSalesMonthsAsc.length - 1] ?? ''
+        : selectedMonth;
+    const sPrevM = sCurrM ? getPriorRawMonth(rawSalesMonthsAsc, sCurrM) : null;
+    const hasSalesMultiMonth = sPrevM !== null;
     const salesCatTrends: Record<string, Record<string, RoasTrendMeta>> = {};
 
     const sMap = new Map<
@@ -2609,17 +2828,9 @@ export function createCategoryPerformanceTables(
         count: number;
         units: number;
         sales: number;
-        prevSales: number;
-        currSales: number;
-        prevUnits: number;
-        currUnits: number;
       }
     >();
     let totalSales = 0;
-    let totPrevSales = 0;
-    let totCurrSales = 0;
-    let totPrevUnits = 0;
-    let totCurrUnits = 0;
     for (const r of fSales) {
       const cat =
         r[salesCatCol] != null && String(r[salesCatCol]).trim() !== ''
@@ -2631,10 +2842,6 @@ export function createCategoryPerformanceTables(
           count: 0,
           units: 0,
           sales: 0,
-          prevSales: 0,
-          currSales: 0,
-          prevUnits: 0,
-          currUnits: 0,
         });
       }
       const g = sMap.get(cat)!;
@@ -2645,18 +2852,41 @@ export function createCategoryPerformanceTables(
       g.units += r._qty;
       g.sales += r._gross_amt;
       totalSales += r._gross_amt;
-      if (hasSalesMultiMonth && r.Month) {
+    }
+
+    const salesCatPairMap = new Map<
+      string,
+      { prevSales: number; currSales: number; prevUnits: number; currUnits: number }
+    >();
+    let totPrevSales = 0;
+    let totCurrSales = 0;
+    let totPrevUnits = 0;
+    let totCurrUnits = 0;
+    if (hasSalesMultiMonth && sPrevM) {
+      for (const r of salesRows) {
+        if (r.Month !== sPrevM && r.Month !== sCurrM) continue;
+        const cat =
+          r[salesCatCol] != null && String(r[salesCatCol]).trim() !== ''
+            ? String(r[salesCatCol]).trim()
+            : 'Unspecified';
+        const pair = salesCatPairMap.get(cat) ?? {
+          prevSales: 0,
+          currSales: 0,
+          prevUnits: 0,
+          currUnits: 0,
+        };
         if (r.Month === sPrevM) {
-          g.prevSales += r._gross_amt;
-          g.prevUnits += r._qty;
+          pair.prevSales += r._gross_amt;
+          pair.prevUnits += r._qty;
           totPrevSales += r._gross_amt;
           totPrevUnits += r._qty;
-        } else if (r.Month === sCurrM) {
-          g.currSales += r._gross_amt;
-          g.currUnits += r._qty;
+        } else {
+          pair.currSales += r._gross_amt;
+          pair.currUnits += r._qty;
           totCurrSales += r._gross_amt;
           totCurrUnits += r._qty;
         }
+        salesCatPairMap.set(cat, pair);
       }
     }
 
@@ -2664,13 +2894,16 @@ export function createCategoryPerformanceTables(
       .map(([cat, g]) => {
         const orders = orderCol ? g.ordersSet.size : g.count;
         const sales = round2(g.sales);
-        if (hasSalesMultiMonth) {
-          const cMap: Record<string, RoasTrendMeta> = {};
-          const sT = computeValueTrend(g.prevSales, g.currSales, sPrevM, sCurrM);
-          if (sT) cMap['GROSS SALES (₹)'] = sT;
-          const uT = computeValueTrend(g.prevUnits, g.currUnits, sPrevM, sCurrM, true);
-          if (uT) cMap['UNITS SOLD'] = uT;
-          if (Object.keys(cMap).length > 0) salesCatTrends[cat] = cMap;
+        if (hasSalesMultiMonth && sPrevM) {
+          const pair = salesCatPairMap.get(cat);
+          if (pair) {
+            const cMap: Record<string, RoasTrendMeta> = {};
+            const sT = computeValueTrend(pair.prevSales, pair.currSales, sPrevM, sCurrM);
+            if (sT) cMap['GROSS SALES (₹)'] = sT;
+            const uT = computeValueTrend(pair.prevUnits, pair.currUnits, sPrevM, sCurrM, true);
+            if (uT) cMap['UNITS SOLD'] = uT;
+            if (Object.keys(cMap).length > 0) salesCatTrends[cat] = cMap;
+          }
         }
         return {
           CATEGORY: cat,
@@ -2695,7 +2928,7 @@ export function createCategoryPerformanceTables(
         'AOV (₹)': totOrds > 0 ? round2(totGross / totOrds) : 0,
         'SHARE %': round2(sRows.reduce((s, r) => s + Number(r['SHARE %']), 0)),
       });
-      if (hasSalesMultiMonth) {
+      if (hasSalesMultiMonth && sPrevM) {
         const gtMap: Record<string, RoasTrendMeta> = {};
         const gtS = computeValueTrend(totPrevSales, totCurrSales, sPrevM, sCurrM);
         if (gtS) gtMap['GROSS SALES (₹)'] = gtS;
@@ -2719,7 +2952,8 @@ export function createCategoryPerformanceTables(
 export function createEfficiencyDiagnosticsTables(
   adRows: AdRow[],
   adColumns: string[],
-  selectedMonth: string
+  selectedMonth: string,
+  trendContext?: { rawAdRows: AdRow[]; disableTrends?: boolean }
 ): {
   wasteTable: FlatTable;
   winnersTable: FlatTable;
@@ -2745,8 +2979,32 @@ export function createEfficiencyDiagnosticsTables(
   }
 
   const distinctMonths = getCalendarMonthsAsc(fAd);
-  const hasMultiMonth = distinctMonths.length >= 2;
+  const rawSource = trendContext?.rawAdRows ?? adRows;
+  const rawMonthsAsc = getCalendarMonthsAsc(rawSource);
+  const effCurrM =
+    !trendContext?.disableTrends && distinctMonths.length > 0
+      ? distinctMonths[distinctMonths.length - 1]
+      : '';
+  const effPrevM = effCurrM ? getPriorRawMonth(rawMonthsAsc, effCurrM) : null;
+  const hasTrendPair = effPrevM !== null;
+
   const winnerTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  const rawEntityMonthStats = new Map<string, Map<string, { spends: number; sales: number }>>();
+  if (hasTrendPair && effPrevM) {
+    for (const r of rawSource) {
+      if (r.Month !== effPrevM && r.Month !== effCurrM) continue;
+      const raw = r[targetEntityCol];
+      if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+      if (kwCol && isInvalidKeywordValue(raw)) continue;
+      const key = String(raw).trim();
+      if (!rawEntityMonthStats.has(key)) rawEntityMonthStats.set(key, new Map());
+      const eMap = rawEntityMonthStats.get(key)!;
+      const mAcc = eMap.get(r.Month) ?? { spends: 0, sales: 0 };
+      mAcc.spends += r._budget_consumed;
+      mAcc.sales += r._sales;
+      eMap.set(r.Month, mAcc);
+    }
+  }
 
   const map = new Map<
     string,
@@ -2759,7 +3017,6 @@ export function createEfficiencyDiagnosticsTables(
       orders: number;
       posSum: number;
       posCount: number;
-      monthStats: Map<string, { spends: number; sales: number }>;
     }
   >();
   let totalSpendAll = 0;
@@ -2780,7 +3037,6 @@ export function createEfficiencyDiagnosticsTables(
         orders: 0,
         posSum: 0,
         posCount: 0,
-        monthStats: new Map(),
       });
     }
     const g = map.get(key)!;
@@ -2792,12 +3048,6 @@ export function createEfficiencyDiagnosticsTables(
     if (r._most_viewed_position > 0) {
       g.posSum += r._most_viewed_position;
       g.posCount += 1;
-    }
-    if (hasMultiMonth && r.Month) {
-      const mAcc = g.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
-      mAcc.spends += r._budget_consumed;
-      mAcc.sales += r._sales;
-      g.monthStats.set(r.Month, mAcc);
     }
   }
 
@@ -2842,8 +3092,14 @@ export function createEfficiencyDiagnosticsTables(
         ACOS: `${acos.toFixed(2)}%`,
       };
       if (includeMvp) winRow['Avg MVP'] = avgMvp;
-      if (hasMultiMonth) {
-        const trend = computeMoMRoasTrend(g.monthStats, distinctMonths);
+      if (hasTrendPair && effPrevM) {
+        const eStats = rawEntityMonthStats.get(entity);
+        const trend = computeMoMRoasTrendForPair(
+          eStats?.get(effPrevM),
+          eStats?.get(effCurrM),
+          effPrevM,
+          effCurrM
+        );
         if (trend) {
           winnerTrends[entity] = { 'Ad ROAS': trend };
         }
