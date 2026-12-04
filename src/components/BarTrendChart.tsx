@@ -609,11 +609,12 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
   );
 
   // Also compute SVG geometry inside ChartExpandWrapper so Excel image capture produces crisp horizontal bars!
+  const hasMvp = sortedVisible.some((x) => x.avgMvp !== null);
   const rowH = 34;
-  const svgW = 620;
+  const svgW = 660;
   const svgH = Math.max(160, sortedVisible.length * rowH + 20);
-  const labelW = 210;
-  const metricW = 145;
+  const labelW = 205;
+  const metricW = hasMvp ? 210 : 155;
   const trackW = svgW - labelW - metricW - 20;
 
   return (
@@ -645,7 +646,7 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
               const spendW = Math.max(3, (item.spends / maxVal) * trackW);
               const salesW = Math.max(3, (item.sales / maxVal) * trackW);
               const shortLbl =
-                item.label.length > 28 ? `${item.label.slice(0, 26)}…` : item.label;
+                item.label.length > 26 ? `${item.label.slice(0, 24)}…` : item.label;
 
               return (
                 <g key={`${item.label}-${idx}`}>
@@ -715,6 +716,7 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
                   >
                     ₹{Math.round(item.spends).toLocaleString('en-US')} · ₹
                     {Math.round(item.sales).toLocaleString('en-US')} ({item.roas.toFixed(2)}x)
+                    {item.avgMvp !== null ? ` · MVP ${item.avgMvp.toFixed(2)}` : ''}
                   </text>
                 </g>
               );

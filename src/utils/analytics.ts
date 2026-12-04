@@ -6,8 +6,10 @@ import type {
   MultiIndexColumn,
   MultiIndexPivotTable,
   PieDatum,
+  RoasTrendMeta,
   SalesRow,
 } from '../types/analytics';
+import { isInvalidKeywordValue } from './keywordCannibalization';
 import { formatDateSlash, formatDateYmd } from './parsers';
 
 export const MONTH_ORDER_ASC: Record<string, number> = {
@@ -44,16 +46,50 @@ export function round2(val: number): number {
   return Math.round((val + Number.EPSILON) * 100) / 100;
 }
 
-export function getCalendarMonthsAsc(rows: Array<{ Month?: string | null }>): string[] {
-  const set = new Set<string>();
+export function computeMoMRoasTrend(
+  monthStats: Map<string, { spends: number; sales: number }>,
+  monthsAsc: string[]
+): RoasTrendMeta | null {
+  if (monthsAsc.length < 2) return null;
+  const currMonth = monthsAsc[monthsAsc.length - 1];
+  const prevMonth = monthsAsc[monthsAsc.length - 2];
+  const prev = monthStats.get(prevMonth);
+  const curr = monthStats.get(currMonth);
+  if (!prev || !curr || prev.spends <= 0 || curr.spends <= 0) return null;
+  const prevRoas = round2(prev.sales / prev.spends);
+  const currRoas = round2(curr.sales / curr.spends);
+  const delta = round2(currRoas - prevRoas);
+  if (delta === 0) return null;
+  return {
+    dir: delta > 0 ? 'up' : 'down',
+    prevRoas,
+    currRoas,
+    delta,
+    prevMonth,
+    currMonth,
+  };
+}
+
+export function getCalendarMonthsAsc(
+  rows: Array<{ Month?: string | null; _date_dt?: Date | null; _sales_dt?: Date | null }>
+): string[] {
+  const rankMap = new Map<string, number>();
   for (const r of rows) {
-    if (r.Month !== null && r.Month !== undefined && String(r.Month).trim() !== '') {
-      set.add(String(r.Month).trim().toUpperCase());
+    if (r.Month === null || r.Month === undefined || String(r.Month).trim() === '') continue;
+    const m = String(r.Month).trim().toUpperCase();
+    const dt = r._date_dt ?? r._sales_dt ?? null;
+    const ymRank =
+      dt && !Number.isNaN(dt.getTime())
+        ? dt.getFullYear() * 100 + (dt.getMonth() + 1)
+        : 999900 + (MONTH_ORDER_ASC[m] ?? 99);
+    const prev = rankMap.get(m);
+    if (prev === undefined || ymRank < prev) {
+      rankMap.set(m, ymRank);
     }
   }
-  return Array.from(set).sort(
-    (a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)
-  );
+  return Array.from(rankMap.entries())
+    .sort((a, b) => a[1] - b[1] || (MONTH_ORDER_ASC[a[0]] ?? 99) - (MONTH_ORDER_ASC[b[0]] ?? 99))
+    .map(([m]) => m);
 }
 
 export function countOrders(rows: DataRow[]): number {
@@ -112,6 +148,8 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
     'TROAS',
     'AOV',
     'AOV (₹)',
+    'CPA',
+    'CPA (₹)',
     'CPM',
     'DRR',
     'DRR (UNITS/DAY)',
@@ -125,6 +163,8 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
     'TOTAL DOH (+INC)',
     'REGIONAL DOH',
     'HALO RATIO',
+    'AVG MVP',
+    'MOST VIEWED POSITION',
   ].includes(col);
 
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -185,17 +225,7 @@ export function createMonthlySummaryTable(
   }
 
   const hasSales = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
-  const monthSet = new Set<string>(getCalendarMonthsAsc(working));
-  if (hasSales) {
-    for (const sr of salesRows) {
-      if (sr.Month && sr.Month.trim() !== '') {
-        monthSet.add(sr.Month.trim().toUpperCase());
-      }
-    }
-  }
-  const allMonths = Array.from(monthSet).sort(
-    (a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)
-  );
+  const allMonths = getCalendarMonthsAsc(hasSales ? [...working, ...salesRows] : working);
 
   const columns = hasSales
     ? [
@@ -257,7 +287,55 @@ export function createMonthlySummaryTable(
     rows.push(row);
   }
 
-  return { kind: 'flat', columns, rows };
+  const roasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  if (rows.length >= 2) {
+    for (let i = 1; i < rows.length; i++) {
+      const prev = rows[i - 1];
+      const curr = rows[i];
+      const prevM = String(prev.Month ?? '');
+      const currM = String(curr.Month ?? '');
+      if (!(Number(prev.Spends) > 0 && Number(curr.Spends) > 0)) continue;
+      const cellTrends: Record<string, RoasTrendMeta> = {};
+      const prevAd = round2(Number(prev['Ad ROAS'] ?? 0));
+      const currAd = round2(Number(curr['Ad ROAS'] ?? 0));
+      const dAd = round2(currAd - prevAd);
+      if (dAd !== 0) {
+        cellTrends['Ad ROAS'] = {
+          dir: dAd > 0 ? 'up' : 'down',
+          prevRoas: prevAd,
+          currRoas: currAd,
+          delta: dAd,
+          prevMonth: prevM,
+          currMonth: currM,
+        };
+      }
+      if (hasSales) {
+        const prevTr = round2(Number(prev.TROAS ?? 0));
+        const currTr = round2(Number(curr.TROAS ?? 0));
+        const dTr = round2(currTr - prevTr);
+        if (dTr !== 0) {
+          cellTrends.TROAS = {
+            dir: dTr > 0 ? 'up' : 'down',
+            prevRoas: prevTr,
+            currRoas: currTr,
+            delta: dTr,
+            prevMonth: prevM,
+            currMonth: currM,
+          };
+        }
+      }
+      if (Object.keys(cellTrends).length > 0) {
+        roasTrends[currM] = cellTrends;
+      }
+    }
+  }
+
+  return {
+    kind: 'flat',
+    columns,
+    rows,
+    ...(Object.keys(roasTrends).length > 0 ? { roasTrends } : {}),
+  };
 }
 
 export function createMonthlySummaryDaywiseTable(
@@ -360,11 +438,16 @@ export function createMomComparisonTable(
   const hasEntity = adRows.some((r) => Object.prototype.hasOwnProperty.call(r, entityCol));
   if (!hasEntity) return null;
 
+  const isKeywordEntity = ['keyword', 'search term', 'targeting value', 'search_term'].includes(
+    entityCol.trim().toLowerCase()
+  );
+
   let working = adRows.filter(
     (r) =>
       r[entityCol] !== null &&
       r[entityCol] !== undefined &&
       String(r[entityCol]).trim() !== '' &&
+      (!isKeywordEntity || !isInvalidKeywordValue(r[entityCol])) &&
       r.Month &&
       r.Month.trim() !== ''
   );
@@ -416,8 +499,10 @@ export function createMomComparisonTable(
     agg.orders += r._orders;
     agg.spends += r._budget_consumed;
     agg.sales += r._sales;
-    agg.posSum += r._most_viewed_position;
-    agg.posCount += 1;
+    if (r._most_viewed_position > 0) {
+      agg.posSum += r._most_viewed_position;
+      agg.posCount += 1;
+    }
 
     totalSpendsByEntity.set(entity, (totalSpendsByEntity.get(entity) ?? 0) + r._budget_consumed);
   }
@@ -447,7 +532,7 @@ export function createMomComparisonTable(
         const cpm = agg.imp > 0 ? round2((agg.spends / agg.imp) * 1000) : 0.0;
         const roas = agg.spends > 0 ? round2(agg.sales / agg.spends) : 0.0;
         const acos = agg.sales > 0 ? round2((agg.spends / agg.sales) * 100) : 0.0;
-        const meanPos = agg.posCount > 0 ? Math.round(agg.posSum / agg.posCount) : 0;
+        const meanPos = agg.posCount > 0 ? round2(agg.posSum / agg.posCount) : 0;
 
         values[`${month}__Impressions`] = agg.imp;
         values[`${month}__CPM`] = cpm;
@@ -472,12 +557,11 @@ export function createMomComparisonTable(
     const totalOrders = mRows.reduce((s, r) => s + r._orders, 0);
     const totalSpends = mRows.reduce((s, r) => s + r._budget_consumed, 0);
     const totalSales = mRows.reduce((s, r) => s + r._sales, 0);
+    const posRows = mRows.filter((r) => r._most_viewed_position > 0);
     const meanPos =
-      totalImp > 0
-        ? mRows.reduce((s, r) => s + r._most_viewed_position * r._impressions, 0) / totalImp
-        : mRows.length > 0
-          ? mRows.reduce((s, r) => s + r._most_viewed_position, 0) / mRows.length
-          : 0;
+      posRows.length > 0
+        ? round2(posRows.reduce((s, r) => s + r._most_viewed_position, 0) / posRows.length)
+        : 0;
 
     gtValues[`${month}__Impressions`] = totalImp;
     gtValues[`${month}__CPM`] = totalImp > 0 ? round2((totalSpends / totalImp) * 1000) : 0.0;
@@ -487,7 +571,7 @@ export function createMomComparisonTable(
     gtValues[`${month}__Sales`] = round2(totalSales);
     gtValues[`${month}__ROAS`] = totalSpends > 0 ? round2(totalSales / totalSpends) : 0.0;
     gtValues[`${month}__ACOS`] = totalSales > 0 ? round2((totalSpends / totalSales) * 100) : 0.0;
-    gtValues[`${month}__Most Viewed Position`] = Math.round(meanPos);
+    gtValues[`${month}__Most Viewed Position`] = meanPos;
   }
   rows.push({ indexValue: 'Grand Total', values: gtValues });
 
@@ -727,9 +811,14 @@ export function computeAdPerfRows(
   const hasCol = rowsSub.some((r) => Object.prototype.hasOwnProperty.call(r, groupCol));
   if (!hasCol) return { kind: 'flat', columns: [], rows: [] };
 
+  const isKeywordGroup = ['keyword', 'search term', 'targeting value', 'search_term'].includes(
+    groupCol.trim().toLowerCase()
+  );
+
   const groups = new Map<string, AdRow[]>();
   for (const r of rowsSub) {
     const raw = r[groupCol];
+    if (isKeywordGroup && isInvalidKeywordValue(raw)) continue;
     const lbl =
       raw !== null && raw !== undefined && String(raw).trim() !== ''
         ? String(raw).trim()
@@ -743,12 +832,23 @@ export function computeAdPerfRows(
     'Impressions',
     'CPM',
     'ATC',
+    'ATC %',
     'Spends',
     'Ad Sales',
     'Ad ROAS',
     'Ad Orders',
+    'CPA (₹)',
     'ACOS',
+    ...(isKeywordGroup ? ['Avg MVP'] : []),
   ];
+
+  const distinctMonths = getCalendarMonthsAsc(rowsSub);
+  const hasMultiMonth = distinctMonths.length >= 2;
+  const roasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  const grandMonthStats = new Map<string, { spends: number; sales: number }>();
+
+  let totPosSum = 0;
+  let totPosCount = 0;
 
   const out: DataRow[] = [];
   for (const [lbl, g] of groups.entries()) {
@@ -758,20 +858,53 @@ export function computeAdPerfRows(
     const spends = round2(g.reduce((s, r) => s + r._budget_consumed, 0));
     const sales = round2(g.reduce((s, r) => s + r._sales, 0));
     const cpm = imp > 0 ? round2((spends / imp) * 1000) : 0.0;
+    const atcRate = imp > 0 ? round2((atc / imp) * 100) : 0.0;
     const roas = spends > 0 ? round2(sales / spends) : 0.0;
+    const cpa = ords > 0 ? round2(spends / ords) : 0.0;
     const acos = sales > 0 ? round2((spends / sales) * 100) : 0.0;
+    const posRows = g.filter((r) => r._most_viewed_position > 0);
+    const posSum = posRows.reduce((s, r) => s + r._most_viewed_position, 0);
+    totPosSum += posSum;
+    totPosCount += posRows.length;
+    const avgMvp = posRows.length > 0 ? round2(posSum / posRows.length) : '—';
 
-    out.push({
+    if (hasMultiMonth) {
+      const mStats = new Map<string, { spends: number; sales: number }>();
+      for (const r of g) {
+        if (!r.Month) continue;
+        const mAcc = mStats.get(r.Month) ?? { spends: 0, sales: 0 };
+        mAcc.spends += r._budget_consumed;
+        mAcc.sales += r._sales;
+        mStats.set(r.Month, mAcc);
+
+        const gtAcc = grandMonthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+        gtAcc.spends += r._budget_consumed;
+        gtAcc.sales += r._sales;
+        grandMonthStats.set(r.Month, gtAcc);
+      }
+      const trend = computeMoMRoasTrend(mStats, distinctMonths);
+      if (trend) {
+        roasTrends[lbl] = { 'Ad ROAS': trend };
+      }
+    }
+
+    const rowObj: DataRow = {
       [labelCol]: lbl,
       Impressions: Math.round(imp),
       CPM: cpm,
       ATC: Math.round(atc),
+      'ATC %': `${atcRate.toFixed(2)}%`,
       Spends: spends,
       'Ad Sales': sales,
       'Ad ROAS': roas,
       'Ad Orders': ords,
+      'CPA (₹)': cpa,
       ACOS: `${acos.toFixed(2)}%`,
-    });
+    };
+    if (isKeywordGroup) {
+      rowObj['Avg MVP'] = avgMvp;
+    }
+    out.push(rowObj);
   }
 
   out.sort((a, b) => Number(b.Spends) - Number(a.Spends));
@@ -782,20 +915,37 @@ export function computeAdPerfRows(
     const totOrds = out.reduce((s, r) => s + Number(r['Ad Orders']), 0);
     const totSpends = round2(out.reduce((s, r) => s + Number(r.Spends), 0));
     const totSales = round2(out.reduce((s, r) => s + Number(r['Ad Sales']), 0));
-    out.push({
+    const totalRow: DataRow = {
       [labelCol]: 'Grand Total',
       Impressions: totImp,
       CPM: totImp > 0 ? round2((totSpends / totImp) * 1000) : 0.0,
       ATC: totAtc,
+      'ATC %': `${(totImp > 0 ? round2((totAtc / totImp) * 100) : 0.0).toFixed(2)}%`,
       Spends: totSpends,
       'Ad Sales': totSales,
       'Ad ROAS': totSpends > 0 ? round2(totSales / totSpends) : 0.0,
       'Ad Orders': totOrds,
+      'CPA (₹)': totOrds > 0 ? round2(totSpends / totOrds) : 0.0,
       ACOS: `${(totSales > 0 ? round2((totSpends / totSales) * 100) : 0.0).toFixed(2)}%`,
-    });
+    };
+    if (isKeywordGroup) {
+      totalRow['Avg MVP'] = totPosCount > 0 ? round2(totPosSum / totPosCount) : '—';
+    }
+    if (hasMultiMonth) {
+      const gtTrend = computeMoMRoasTrend(grandMonthStats, distinctMonths);
+      if (gtTrend) {
+        roasTrends['Grand Total'] = { 'Ad ROAS': gtTrend };
+      }
+    }
+    out.push(totalRow);
   }
 
-  return { kind: 'flat', columns, rows: out };
+  return {
+    kind: 'flat',
+    columns,
+    rows: out,
+    ...(Object.keys(roasTrends).length > 0 ? { roasTrends } : {}),
+  };
 }
 
 export function classifyAdBucket(
@@ -1310,7 +1460,9 @@ export function buildMasterWorkbookSheets(
   finalDf.forEach((r) => registerDate(r._date_dt));
   masterSalesDf.forEach((r) => registerDate(r._sales_dt));
 
-  const sortedYms = Array.from(ymSet.entries()).sort((a, b) => a[1].month - b[1].month);
+  const sortedYms = Array.from(ymSet.entries()).sort(
+    (a, b) => a[1].year - b[1].year || a[1].month - b[1].month
+  );
   const relativeMonthMap = new Map<string, string>();
   sortedYms.forEach(([ymKey, { year, month }], idx) => {
     const mShort = SHORT_MONTHS[month - 1];
@@ -1544,11 +1696,17 @@ export function buildMasterWorkbookSheets(
     categoryRows.push(row);
   }
 
-  const sheets: Array<{ sheetName: string; columns: string[]; rows: DataRow[] }> = [
-    { sheetName: 'Consolidated_Master', columns: cleanMasterCols, rows: cleanMasterRows },
-    { sheetName: 'ADs Dump', columns: adsDumpCols, rows: finalAdsDumpRows },
-  ];
-  const included = new Set<string>(['Consolidated_Master', 'ADs Dump']);
+  const sheets: Array<{ sheetName: string; columns: string[]; rows: DataRow[] }> = [];
+  const included = new Set<string>();
+
+  if (finalDf.length > 0) {
+    sheets.push(
+      { sheetName: 'Consolidated_Master', columns: cleanMasterCols, rows: cleanMasterRows },
+      { sheetName: 'ADs Dump', columns: adsDumpCols, rows: finalAdsDumpRows }
+    );
+    included.add('Consolidated_Master');
+    included.add('ADs Dump');
+  }
 
   if (recAdsRows.length > 0) {
     sheets.push({ sheetName: 'Recommendation Ads Dump', columns: adsDumpCols, rows: recAdsRows });
@@ -1624,15 +1782,7 @@ export function createMonthlyTrendSeries(
   salesRows: SalesRow[]
 ): TrendPoint[] {
   const hasSales = salesRows.length > 0 && salesRows.some((r) => r._sales_dt !== null);
-  const monthSet = new Set<string>(getCalendarMonthsAsc(adRows));
-  if (hasSales) {
-    salesRows.forEach((sr) => {
-      if (sr.Month && sr.Month.trim() !== '') monthSet.add(sr.Month.trim().toUpperCase());
-    });
-  }
-  const months = Array.from(monthSet).sort(
-    (a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)
-  );
+  const months = getCalendarMonthsAsc(hasSales ? [...adRows, ...salesRows] : adRows);
 
   return months.map((m) => {
     const mAd = adRows.filter((r) => r.Month === m);
@@ -1703,6 +1853,7 @@ export interface RankedEntityBar {
   acos: number;
   orders: number;
   impressions: number;
+  avgMvp: number | null;
 }
 
 export function createTopEntitiesBarData(
@@ -1713,17 +1864,29 @@ export function createTopEntitiesBarData(
   if (!colName || adRows.length === 0) return [];
   if (!adRows.some((r) => Object.prototype.hasOwnProperty.call(r, colName))) return [];
 
-  const map = new Map<string, { spends: number; sales: number; orders: number; imp: number }>();
+  const isKeywordEntity = ['keyword', 'search term', 'targeting value', 'search_term'].includes(
+    colName.trim().toLowerCase()
+  );
+
+  const map = new Map<
+    string,
+    { spends: number; sales: number; orders: number; imp: number; posSum: number; posCount: number }
+  >();
   for (const r of adRows) {
     const raw = r[colName];
     if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+    if (isKeywordEntity && isInvalidKeywordValue(raw)) continue;
     const key = String(raw).trim();
-    if (!map.has(key)) map.set(key, { spends: 0, sales: 0, orders: 0, imp: 0 });
+    if (!map.has(key)) map.set(key, { spends: 0, sales: 0, orders: 0, imp: 0, posSum: 0, posCount: 0 });
     const g = map.get(key)!;
     g.spends += r._budget_consumed;
     g.sales += r._sales;
     g.orders += r._orders;
     g.imp += r._impressions;
+    if (isKeywordEntity && r._most_viewed_position > 0) {
+      g.posSum += r._most_viewed_position;
+      g.posCount += 1;
+    }
   }
 
   return Array.from(map.entries())
@@ -1738,6 +1901,7 @@ export function createTopEntitiesBarData(
         acos: sales > 0 ? round2((spends / sales) * 100) : 0,
         orders: Math.round(g.orders),
         impressions: Math.round(g.imp),
+        avgMvp: isKeywordEntity && g.posCount > 0 ? round2(g.posSum / g.posCount) : null,
       };
     })
     .filter((x) => x.spends > 0 || x.sales > 0)
@@ -2182,9 +2346,23 @@ export function createEfficiencyDiagnosticsTables(
     };
   }
 
+  const distinctMonths = getCalendarMonthsAsc(fAd);
+  const hasMultiMonth = distinctMonths.length >= 2;
+  const winnerTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+
   const map = new Map<
     string,
-    { adType: string; imp: number; atc: number; spends: number; sales: number; orders: number }
+    {
+      adType: string;
+      imp: number;
+      atc: number;
+      spends: number;
+      sales: number;
+      orders: number;
+      posSum: number;
+      posCount: number;
+      monthStats: Map<string, { spends: number; sales: number }>;
+    }
   >();
   let totalSpendAll = 0;
 
@@ -2192,6 +2370,7 @@ export function createEfficiencyDiagnosticsTables(
     totalSpendAll += r._budget_consumed;
     const raw = r[targetEntityCol];
     if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+    if (kwCol && isInvalidKeywordValue(raw)) continue;
     const key = String(raw).trim();
     if (!map.has(key)) {
       map.set(key, {
@@ -2201,6 +2380,9 @@ export function createEfficiencyDiagnosticsTables(
         spends: 0,
         sales: 0,
         orders: 0,
+        posSum: 0,
+        posCount: 0,
+        monthStats: new Map(),
       });
     }
     const g = map.get(key)!;
@@ -2209,19 +2391,35 @@ export function createEfficiencyDiagnosticsTables(
     g.spends += r._budget_consumed;
     g.sales += r._sales;
     g.orders += r._orders;
+    if (r._most_viewed_position > 0) {
+      g.posSum += r._most_viewed_position;
+      g.posCount += 1;
+    }
+    if (hasMultiMonth && r.Month) {
+      const mAcc = g.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      mAcc.spends += r._budget_consumed;
+      mAcc.sales += r._sales;
+      g.monthStats.set(r.Month, mAcc);
+    }
   }
 
   const entityHeader = kwCol ? 'KEYWORD / TARGET' : 'CAMPAIGN';
+  const includeMvp = Boolean(kwCol);
   const wasteRows: DataRow[] = [];
   const winnerRows: DataRow[] = [];
   let totalWastedSpend = 0;
+  let wastePosSum = 0;
+  let wastePosCount = 0;
 
   for (const [entity, g] of map.entries()) {
     const spends = round2(g.spends);
     const sales = round2(g.sales);
+    const avgMvp = g.posCount > 0 ? round2(g.posSum / g.posCount) : '—';
     if (spends > 0 && sales === 0) {
       totalWastedSpend += spends;
-      wasteRows.push({
+      wastePosSum += g.posSum;
+      wastePosCount += g.posCount;
+      const wRow: DataRow = {
         [entityHeader]: entity,
         'AD TYPE': g.adType,
         Impressions: Math.round(g.imp),
@@ -2229,11 +2427,13 @@ export function createEfficiencyDiagnosticsTables(
         ATC: Math.round(g.atc),
         Spends: spends,
         'Ad Sales': 0,
-      });
+      };
+      if (includeMvp) wRow['Avg MVP'] = avgMvp;
+      wasteRows.push(wRow);
     } else if (spends > 0 && sales > 0) {
       const roas = round2(sales / spends);
       const acos = round2((spends / sales) * 100);
-      winnerRows.push({
+      const winRow: DataRow = {
         [entityHeader]: entity,
         'AD TYPE': g.adType,
         Impressions: Math.round(g.imp),
@@ -2242,7 +2442,15 @@ export function createEfficiencyDiagnosticsTables(
         'Ad ROAS': roas,
         'Ad Orders': Math.round(g.orders),
         ACOS: `${acos.toFixed(2)}%`,
-      });
+      };
+      if (includeMvp) winRow['Avg MVP'] = avgMvp;
+      if (hasMultiMonth) {
+        const trend = computeMoMRoasTrend(g.monthStats, distinctMonths);
+        if (trend) {
+          winnerTrends[entity] = { 'Ad ROAS': trend };
+        }
+      }
+      winnerRows.push(winRow);
     }
   }
 
@@ -2255,7 +2463,7 @@ export function createEfficiencyDiagnosticsTables(
   if (wasteRows.length > 0) {
     const totImp = wasteRows.reduce((s, r) => s + Number(r.Impressions), 0);
     const totAtc = wasteRows.reduce((s, r) => s + Number(r.ATC), 0);
-    wasteRows.push({
+    const gtRow: DataRow = {
       [entityHeader]: `Grand Total (${wasteRows.length} items)`,
       'AD TYPE': '—',
       Impressions: totImp,
@@ -2263,19 +2471,43 @@ export function createEfficiencyDiagnosticsTables(
       ATC: totAtc,
       Spends: totalWastedRounded,
       'Ad Sales': 0,
-    });
+    };
+    if (includeMvp) {
+      gtRow['Avg MVP'] = wastePosCount > 0 ? round2(wastePosSum / wastePosCount) : '—';
+    }
+    wasteRows.push(gtRow);
   }
 
   return {
     wasteTable: {
       kind: 'flat',
-      columns: [entityHeader, 'AD TYPE', 'Impressions', 'CPM', 'ATC', 'Spends', 'Ad Sales'],
+      columns: [
+        entityHeader,
+        'AD TYPE',
+        'Impressions',
+        'CPM',
+        'ATC',
+        'Spends',
+        'Ad Sales',
+        ...(includeMvp ? ['Avg MVP'] : []),
+      ],
       rows: wasteRows,
     },
     winnersTable: {
       kind: 'flat',
-      columns: [entityHeader, 'AD TYPE', 'Impressions', 'Spends', 'Ad Sales', 'Ad ROAS', 'Ad Orders', 'ACOS'],
+      columns: [
+        entityHeader,
+        'AD TYPE',
+        'Impressions',
+        'Spends',
+        'Ad Sales',
+        'Ad ROAS',
+        'Ad Orders',
+        'ACOS',
+        ...(includeMvp ? ['Avg MVP'] : []),
+      ],
       rows: winnerRows.slice(0, 50),
+      ...(Object.keys(winnerTrends).length > 0 ? { roasTrends: winnerTrends } : {}),
     },
     totalWastedSpend: totalWastedRounded,
     wasteRatioPct,

@@ -1,5 +1,6 @@
-import type { AdRow, DataRow, FlatTable } from '../types/analytics';
-import { round2 } from './analytics';
+import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
+import { computeMoMRoasTrend, getCalendarMonthsAsc, round2 } from './analytics';
+import { formatDateYmd } from './parsers';
 
 export interface KeywordCampaignChild {
   campaign: string;
@@ -9,9 +10,12 @@ export interface KeywordCampaignChild {
   spends: number;
   adSales: number;
   adRoas: number;
+  roasTrend: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
+  avgMvp: number | null;
   spendSharePct: number;
+  recommendedAction: string;
 }
 
 export interface KeywordCannibalizationEntry {
@@ -26,8 +30,10 @@ export interface KeywordCannibalizationEntry {
   spends: number;
   adSales: number;
   adRoas: number;
+  roasTrend: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
+  avgMvp: number | null;
   campaigns: KeywordCampaignChild[];
 }
 
@@ -62,6 +68,11 @@ const INVALID_KEYWORD_VALUES = new Set([
   '—',
 ]);
 
+export function isInvalidKeywordValue(val: unknown): boolean {
+  if (val === null || val === undefined) return true;
+  return INVALID_KEYWORD_VALUES.has(String(val).trim().toLowerCase());
+}
+
 function isInvalidKeyword(raw: string): boolean {
   return INVALID_KEYWORD_VALUES.has(raw.trim().toLowerCase());
 }
@@ -82,8 +93,18 @@ export function buildKeywordCannibalizationAnalytics(params: {
   adRows: AdRow[];
   adColumns: string[];
   selectedMonth?: string;
+  selectedMonths?: string[] | null;
+  startDate?: string;
+  endDate?: string;
 }): KeywordCannibalizationAnalytics {
-  const { adRows, adColumns, selectedMonth = 'All Months' } = params;
+  const {
+    adRows,
+    adColumns,
+    selectedMonth = 'All Months',
+    selectedMonths = null,
+    startDate = '',
+    endDate = '',
+  } = params;
 
   const kwCol = findColCI(adColumns, [
     'Search Term',
@@ -119,10 +140,26 @@ export function buildKeywordCannibalizationAnalytics(params: {
     };
   }
 
-  const scopedRows =
-    selectedMonth && selectedMonth !== 'All Months'
-      ? adRows.filter((r) => r.Month === selectedMonth)
-      : adRows;
+  let scopedRows = adRows;
+  if (selectedMonths && selectedMonths.length > 0) {
+    const allowed = new Set(selectedMonths);
+    scopedRows = scopedRows.filter((r) => allowed.has(r.Month));
+  } else if (selectedMonth && selectedMonth !== 'All Months') {
+    scopedRows = scopedRows.filter((r) => r.Month === selectedMonth);
+  }
+  if (startDate || endDate) {
+    scopedRows = scopedRows.filter((r) => {
+      if (!r._date_dt) return false;
+      const dStr = formatDateYmd(r._date_dt);
+      if (!dStr) return false;
+      if (startDate && dStr < startDate) return false;
+      if (endDate && dStr > endDate) return false;
+      return true;
+    });
+  }
+
+  const scopedMonths = getCalendarMonthsAsc(scopedRows);
+  const hasMultiMonth = scopedMonths.length >= 2;
 
   interface AccStats {
     impressions: number;
@@ -130,6 +167,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
     spends: number;
     adSales: number;
     adOrders: number;
+    mvpSum: number;
+    mvpCount: number;
+    monthStats: Map<string, { spends: number; sales: number }>;
   }
 
   interface KwBucket extends AccStats {
@@ -138,6 +178,8 @@ export function buildKeywordCannibalizationAnalytics(params: {
   }
 
   const kwMap = new Map<string, KwBucket>();
+  let totMvpSum = 0;
+  let totMvpCount = 0;
 
   for (const r of scopedRows) {
     const rawKw = r[kwCol] != null ? String(r[kwCol]).trim() : '';
@@ -154,6 +196,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
         spends: 0,
         adSales: 0,
         adOrders: 0,
+        mvpSum: 0,
+        mvpCount: 0,
+        monthStats: new Map(),
         displayCounts: new Map<string, number>(),
         campaigns: new Map<string, AccStats>(),
       });
@@ -165,6 +210,18 @@ export function buildKeywordCannibalizationAnalytics(params: {
     kb.spends += r._budget_consumed;
     kb.adSales += r._sales;
     kb.adOrders += r._orders;
+    if (r._most_viewed_position > 0) {
+      kb.mvpSum += r._most_viewed_position;
+      kb.mvpCount += 1;
+      totMvpSum += r._most_viewed_position;
+      totMvpCount += 1;
+    }
+    if (hasMultiMonth && r.Month) {
+      const mAcc = kb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      mAcc.spends += r._budget_consumed;
+      mAcc.sales += r._sales;
+      kb.monthStats.set(r.Month, mAcc);
+    }
 
     // Track display casing weighted by spend (plus 0.01 so zero-spend rows still pick a label)
     kb.displayCounts.set(rawKw, (kb.displayCounts.get(rawKw) ?? 0) + r._budget_consumed + 0.01);
@@ -176,6 +233,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
         spends: 0,
         adSales: 0,
         adOrders: 0,
+        mvpSum: 0,
+        mvpCount: 0,
+        monthStats: new Map(),
       });
     }
     const cb = kb.campaigns.get(campName)!;
@@ -184,6 +244,16 @@ export function buildKeywordCannibalizationAnalytics(params: {
     cb.spends += r._budget_consumed;
     cb.adSales += r._sales;
     cb.adOrders += r._orders;
+    if (r._most_viewed_position > 0) {
+      cb.mvpSum += r._most_viewed_position;
+      cb.mvpCount += 1;
+    }
+    if (hasMultiMonth && r.Month) {
+      const cAcc = cb.monthStats.get(r.Month) ?? { spends: 0, sales: 0 };
+      cAcc.spends += r._budget_consumed;
+      cAcc.sales += r._sales;
+      cb.monthStats.set(r.Month, cAcc);
+    }
   }
 
   const entries: KeywordCannibalizationEntry[] = [];
@@ -206,8 +276,9 @@ export function buildKeywordCannibalizationAnalytics(params: {
     const totCpm = totImp > 0 ? round2((totSpends / totImp) * 1000) : 0;
     const totRoas = totSpends > 0 ? round2(totSales / totSpends) : 0;
     const totAcos = totSales > 0 ? round2((totSpends / totSales) * 100) : 0;
+    const totAvgMvp = kb.mvpCount > 0 ? round2(kb.mvpSum / kb.mvpCount) : null;
 
-    const children: KeywordCampaignChild[] = Array.from(kb.campaigns.entries())
+    const rawChildren = Array.from(kb.campaigns.entries())
       .map(([campaign, c]) => {
         const cImp = Math.round(c.impressions);
         const cAtc = Math.round(c.atc);
@@ -217,6 +288,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
         const cCpm = cImp > 0 ? round2((cSpends / cImp) * 1000) : 0;
         const cRoas = cSpends > 0 ? round2(cSales / cSpends) : 0;
         const cAcos = cSales > 0 ? round2((cSpends / cSales) * 100) : 0;
+        const cAvgMvp = c.mvpCount > 0 ? round2(c.mvpSum / c.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((cSpends / totSpends) * 100) : 0;
 
         return {
@@ -227,12 +299,34 @@ export function buildKeywordCannibalizationAnalytics(params: {
           spends: cSpends,
           adSales: cSales,
           adRoas: cRoas,
+          roasTrend: hasMultiMonth ? computeMoMRoasTrend(c.monthStats, scopedMonths) : null,
           adOrders: cOrds,
           acos: cAcos,
+          avgMvp: cAvgMvp,
           spendSharePct,
         };
       })
       .sort((a, b) => b.spends - a.spends || b.adSales - a.adSales);
+
+    const bestChildRoas = Math.max(0, ...rawChildren.map((x) => x.adRoas));
+    const bestWinnerCamp =
+      bestChildRoas > 0
+        ? rawChildren.find((x) => x.adRoas === bestChildRoas)?.campaign ?? ''
+        : '';
+
+    const children: KeywordCampaignChild[] = rawChildren.map((c) => {
+      let recommendedAction = 'Single Campaign';
+      if (rawChildren.length >= 2) {
+        if (bestChildRoas > 0 && c.campaign === bestWinnerCamp) {
+          recommendedAction = 'Keep (Best ROAS)';
+        } else if (c.spends > 0 && c.adSales === 0) {
+          recommendedAction = 'Pause / Negate (0 Sales)';
+        } else {
+          recommendedAction = 'Review / Trim Overlap';
+        }
+      }
+      return { ...c, recommendedAction };
+    });
 
     const campaignCount = children.length;
     const isCannibalized = campaignCount >= 2;
@@ -255,8 +349,10 @@ export function buildKeywordCannibalizationAnalytics(params: {
       spends: totSpends,
       adSales: totSales,
       adRoas: totRoas,
+      roasTrend: hasMultiMonth ? computeMoMRoasTrend(kb.monthStats, scopedMonths) : null,
       adOrders: totOrds,
       acos: totAcos,
+      avgMvp: totAvgMvp,
       campaigns: children,
     });
   }
@@ -290,6 +386,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
     'AD SALES': e.adSales,
     'AD ROAS': e.adRoas,
     ACOS: e.acos,
+    'AVG MVP': e.avgMvp ?? '—',
   }));
 
   if (summaryRows.length > 0) {
@@ -309,6 +406,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'AD SALES': totSales,
       'AD ROAS': totalKeywordSpend > 0 ? round2(totSales / totalKeywordSpend) : 0,
       ACOS: totSales > 0 ? round2((totalKeywordSpend / totSales) * 100) : 0,
+      'AVG MVP': totMvpCount > 0 ? round2(totMvpSum / totMvpCount) : '—',
     });
   }
 
@@ -326,6 +424,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'AD SALES',
       'AD ROAS',
       'ACOS',
+      'AVG MVP',
     ],
     rows: summaryRows,
   };
@@ -338,6 +437,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
         'TOTAL CAMPAIGNS': e.campaignCount,
         'CAMPAIGN NAME': c.campaign,
         'SPEND SHARE %': c.spendSharePct,
+        'RECOMMENDED ACTION': c.recommendedAction,
         IMPRESSIONS: c.impressions,
         SPENDS: c.spends,
         CPM: c.cpm,
@@ -346,6 +446,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
         'AD SALES': c.adSales,
         'AD ROAS': c.adRoas,
         ACOS: c.acos,
+        'AVG MVP': c.avgMvp ?? '—',
       });
     }
   }
@@ -357,6 +458,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'TOTAL CAMPAIGNS',
       'CAMPAIGN NAME',
       'SPEND SHARE %',
+      'RECOMMENDED ACTION',
       'IMPRESSIONS',
       'SPENDS',
       'CPM',
@@ -365,6 +467,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'AD SALES',
       'AD ROAS',
       'ACOS',
+      'AVG MVP',
     ],
     rows: flatRows,
   };

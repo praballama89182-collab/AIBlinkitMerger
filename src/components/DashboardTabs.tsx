@@ -37,7 +37,7 @@ import {
   createSkuPerformanceTable,
   createTopEntitiesBarData,
   createWeeklyComparisonTableWithSales,
-  MONTH_ORDER_ASC,
+  getCalendarMonthsAsc,
   round2,
 } from '../utils/analytics';
 import {
@@ -47,13 +47,20 @@ import {
   exportRichSectionWorkbook,
   triggerExcelDownload,
 } from '../utils/excelExport';
-import { formatDateYmd } from '../utils/parsers';
+import { buildCampaignKeywordsAnalytics } from '../utils/campaignKeywordsAnalytics';
 import { buildKeywordCannibalizationAnalytics } from '../utils/keywordCannibalization';
 import { RankedHorizontalBarChart, TrendComboChart } from './BarTrendChart';
+import { CampaignKeywordsPanel } from './CampaignKeywordsPanel';
 import { DataTable } from './DataTable';
 import { GrowthMatrixTab } from './GrowthMatrixTab';
 import { InventoryCoverTab } from './InventoryCoverTab';
 import { KeywordCannibalizationPanel } from './KeywordCannibalizationPanel';
+import {
+  filterAdRowsByLocalPeriod,
+  formatLocalPeriodLabel,
+  getAdDateBounds,
+  LocalPeriodFilterBar,
+} from './LocalPeriodFilterBar';
 import { PieChartCard } from './PieChartCard';
 
 export interface ActiveSubTabExportInfo {
@@ -128,10 +135,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   // Tab 3 sub-tabs (Comparison Tables MoM)
   const [compSubTab, setCompSubTab] = useState<number>(0);
   const [selMsMonth, setSelMsMonth] = useState<string>('All Months');
-  const [kwMonths, setKwMonths] = useState<string[]>(availableMonthsAsc);
+  const [kwMonths, setKwMonths] = useState<string[] | null>(null);
   const [kwStartDate, setKwStartDate] = useState<string>('');
   const [kwEndDate, setKwEndDate] = useState<string>('');
   const [kwSearchQuery, setKwSearchQuery] = useState<string>('');
+
+  // Independent local period filters for Campaign -> Keywords (MoM sub-tab 5)
+  const [campKwMonths, setCampKwMonths] = useState<string[] | null>(null);
+  const [campKwStartDate, setCampKwStartDate] = useState<string>('');
+  const [campKwEndDate, setCampKwEndDate] = useState<string>('');
 
   // Tab 4 Daily Tracker
   const [trackerMonth, setTrackerMonth] = useState<string>('');
@@ -143,34 +155,51 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   const [selCityMonth, setSelCityMonth] = useState<string>('All Months');
   const [selState, setSelState] = useState<string>('All Regions');
 
-  // Tab 6 Drilldown
+  // Tab 6 Drilldown (Ad & Campaign) + independent period filters
   const [drillSubTab, setDrillSubTab] = useState<number>(0);
   const [selDrillCamp, setSelDrillCamp] = useState<string>('');
+  const [adDrillMonths, setAdDrillMonths] = useState<string[] | null>(null);
+  const [adDrillStartDate, setAdDrillStartDate] = useState<string>('');
+  const [adDrillEndDate, setAdDrillEndDate] = useState<string>('');
+  const [kwCanMonths, setKwCanMonths] = useState<string[] | null>(null);
+  const [kwCanStartDate, setKwCanStartDate] = useState<string>('');
+  const [kwCanEndDate, setKwCanEndDate] = useState<string>('');
 
-  // Tab 7 SKU & Category Insights
+  // Tab 7 SKU & Category Insights + independent period filter for Efficiency Diagnostics
   const [insightsSubTab, setInsightsSubTab] = useState<number>(0);
   const [skuSearchQuery, setSkuSearchQuery] = useState<string>('');
+  const [effMonths, setEffMonths] = useState<string[] | null>(null);
+  const [effStartDate, setEffStartDate] = useState<string>('');
+  const [effEndDate, setEffEndDate] = useState<string>('');
 
   const stripFileExt = (name: string) => {
     const i = name.lastIndexOf('.');
     return i > 0 ? name.slice(0, i) : name;
   };
 
-  // Keyword min/max date bounds
-  const kwDateBounds = useMemo(() => {
-    const valid = finalDf.filter((r) => r._date_dt !== null).map((r) => r._date_dt!.getTime());
-    if (valid.length === 0) return null;
-    const minDt = new Date(Math.min(...valid));
-    const maxDt = new Date(Math.max(...valid));
-    return {
-      min: formatDateYmd(minDt) || '',
-      max: formatDateYmd(maxDt) || '',
-    };
-  }, [finalDf]);
+  // Ad date bounds shared by all independent local period filter bars
+  const adDateBounds = useMemo(() => getAdDateBounds(finalDf), [finalDf]);
 
-  const effectiveKwStart = kwStartDate || kwDateBounds?.min || '';
-  const effectiveKwEnd = kwEndDate || kwDateBounds?.max || '';
-  const effectiveKwMonths = kwMonths.filter((m) => availableMonthsAsc.includes(m));
+  const kwPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(kwMonths, kwStartDate, kwEndDate, adDateBounds),
+    [kwMonths, kwStartDate, kwEndDate, adDateBounds]
+  );
+  const campKwPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(campKwMonths, campKwStartDate, campKwEndDate, adDateBounds),
+    [campKwMonths, campKwStartDate, campKwEndDate, adDateBounds]
+  );
+  const adDrillPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(adDrillMonths, adDrillStartDate, adDrillEndDate, adDateBounds),
+    [adDrillMonths, adDrillStartDate, adDrillEndDate, adDateBounds]
+  );
+  const kwCanPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(kwCanMonths, kwCanStartDate, kwCanEndDate, adDateBounds),
+    [kwCanMonths, kwCanStartDate, kwCanEndDate, adDateBounds]
+  );
+  const effPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(effMonths, effStartDate, effEndDate, adDateBounds),
+    [effMonths, effStartDate, effEndDate, adDateBounds]
+  );
 
   const campCol = useMemo(
     () =>
@@ -202,9 +231,25 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
       buildKeywordCannibalizationAnalytics({
         adRows: finalDf,
         adColumns: finalColumns,
-        selectedMonth,
+        selectedMonth: 'All Months',
+        selectedMonths: kwCanMonths,
+        startDate: kwCanStartDate,
+        endDate: kwCanEndDate,
       }),
-    [finalDf, finalColumns, selectedMonth]
+    [finalDf, finalColumns, kwCanMonths, kwCanStartDate, kwCanEndDate]
+  );
+
+  const campaignKeywords = useMemo(
+    () =>
+      buildCampaignKeywordsAnalytics({
+        adRows: finalDf,
+        adColumns: finalColumns,
+        selectedMonth: 'All Months',
+        selectedMonths: campKwMonths,
+        startDate: campKwStartDate,
+        endDate: campKwEndDate,
+      }),
+    [finalDf, finalColumns, campKwMonths, campKwStartDate, campKwEndDate]
   );
 
   // Trends & Charts data
@@ -231,14 +276,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
   // Tab 5 Region/City analytics
   const salesMonthsAvail = useMemo(() => {
     if (!hasSalesData) return [];
-    const set = new Set<string>();
-    for (const r of masterSalesDf) {
-      if (r.Month && r.Month.trim() !== '') set.add(r.Month.trim().toUpperCase());
-    }
-    return [
-      'All Months',
-      ...Array.from(set).sort((a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)),
-    ];
+    return ['All Months', ...getCalendarMonthsAsc(masterSalesDf)];
   }, [hasSalesData, masterSalesDf]);
 
   const regionCityData = useMemo(() => {
@@ -246,13 +284,18 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     return buildRegionCityAnalytics(masterSalesDf, salesColumns, selCityMonth, selState);
   }, [hasSalesData, masterSalesDf, salesColumns, selCityMonth, selState]);
 
-  // Tab 6 Drilldown data
+  // Tab 6 Drilldown data (independently scoped by local period filter)
+  const adDrillPeriodRows = useMemo(
+    () => filterAdRowsByLocalPeriod(finalDf, adDrillMonths, adDrillStartDate, adDrillEndDate),
+    [finalDf, adDrillMonths, adDrillStartDate, adDrillEndDate]
+  );
+
   const adDrillDf = useMemo(() => {
-    return filteredDf.map((r) => ({
+    return adDrillPeriodRows.map((r) => ({
       ...r,
       _ad_bucket: classifyAdBucket(r, matchCol, targetCol),
     }));
-  }, [filteredDf, matchCol, targetCol]);
+  }, [adDrillPeriodRows, matchCol, targetCol]);
 
   // Tab 7 SKU & Category Insights data
   const skuTable = useMemo(
@@ -280,9 +323,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     [finalDf, masterSalesDf, selectedMonth]
   );
 
+  const effFilteredRows = useMemo(
+    () => filterAdRowsByLocalPeriod(finalDf, effMonths, effStartDate, effEndDate),
+    [finalDf, effMonths, effStartDate, effEndDate]
+  );
+
   const efficiencyDiagnostics = useMemo(
-    () => createEfficiencyDiagnosticsTables(filteredDf, finalColumns, selectedMonth),
-    [filteredDf, finalColumns, selectedMonth]
+    () => createEfficiencyDiagnosticsTables(effFilteredRows, finalColumns, 'All Months'),
+    [effFilteredRows, finalColumns]
   );
 
   const mainTabs = [
@@ -407,13 +455,14 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           IMPRESSIONS: Math.round(p.impressions),
         }));
 
-      const mapBars = (bars: typeof topCampaignBars) =>
+      const mapBars = (bars: typeof topCampaignBars, includeMvp = false) =>
         bars.map((b, idx) => ({
           RANK: idx + 1,
           ENTITY: b.label,
           SPENDS: Math.round(b.spends),
           'AD SALES': Math.round(b.sales),
           'AD ROAS': round2(b.roas),
+          ...(includeMvp ? { 'AVG MVP': b.avgMvp ?? '—' } : {}),
         }));
 
       const bytes = await exportRichSectionWorkbook({
@@ -444,8 +493,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           {
             sheetName: 'Top_Keywords_Chart',
             title: `Top 10 Keywords / Search Terms (${selectedMonth})`,
-            columns: ['RANK', 'ENTITY', 'SPENDS', 'AD SALES', 'AD ROAS'],
-            rows: mapBars(topKeywordBars),
+            columns: ['RANK', 'ENTITY', 'SPENDS', 'AD SALES', 'AD ROAS', 'AVG MVP'],
+            rows: mapBars(topKeywordBars, true),
             snapshot: snapshots[3] ?? null,
           },
         ],
@@ -494,18 +543,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (compSubTab === 4 && kwCol) {
-        const activeMonths = effectiveKwMonths.length > 0 ? effectiveKwMonths : availableMonthsAsc;
-        let kwFiltered = finalDf.filter((r) => activeMonths.includes(r.Month));
-        if (effectiveKwStart || effectiveKwEnd) {
-          kwFiltered = kwFiltered.filter((r) => {
-            if (!r._date_dt) return false;
-            const dStr = formatDateYmd(r._date_dt);
-            if (!dStr) return false;
-            if (effectiveKwStart && dStr < effectiveKwStart) return false;
-            if (effectiveKwEnd && dStr > effectiveKwEnd) return false;
-            return true;
-          });
-        }
+        let kwFiltered = filterAdRowsByLocalPeriod(finalDf, kwMonths, kwStartDate, kwEndDate);
         const kwQ = kwSearchQuery.trim().toLowerCase();
         if (kwQ) {
           kwFiltered = kwFiltered.filter((r) =>
@@ -514,43 +552,42 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         }
         const kwPivot = kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
         if (kwPivot) {
+          const safePeriod = kwPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
           const bytes = await exportRichSectionWorkbook({
-            title: `Keyword MoM Comparison${kwQ ? ` (Filter: "${kwSearchQuery.trim()}")` : ''}`,
+            title: `Keyword MoM Comparison (${kwPeriodLabel})${kwQ ? ` (Filter: "${kwSearchQuery.trim()}")` : ''}`,
             tables: { Keyword_MoM: kwPivot },
           });
-          triggerExcelDownload(bytes, 'Keyword_MoM_Comparison_Report.xlsx');
+          triggerExcelDownload(bytes, `Keyword_MoM_Comparison_${safePeriod}.xlsx`);
         }
         return;
       }
       if (compSubTab === 5) {
+        const safePeriod = campKwPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
-          title: `Keyword Cannibalization & Campaign Overlap (${selectedMonth})`,
+          title: `Campaign -> Keywords Breakdown (${campKwPeriodLabel})`,
           kpis: [
             {
-              label: 'Overlapping Keywords (2+ Campaigns)',
-              value: keywordCannibalization.cannibalizedKeywordCount,
-              note: `Out of ${keywordCannibalization.totalKeywordCount} active keywords`,
+              label: 'Active Campaigns',
+              value: campaignKeywords.totalCampaignCount,
+              note: `${campaignKeywords.campaignsWithKeywordsCount} campaigns with ${campaignKeywords.totalKeywordLinksCount} keywords`,
             },
             {
-              label: 'Cannibalized Keyword Spend',
-              value: Math.round(keywordCannibalization.cannibalizedSpend),
-              note: `${keywordCannibalization.cannibalizedSpendPct.toFixed(2)}% of total KW spend`,
+              label: 'Total Campaign Spend',
+              value: Math.round(campaignKeywords.totalCampaignSpend),
+              note: `Blended ROAS: ${campaignKeywords.blendedRoas.toFixed(2)}x`,
             },
             {
-              label: 'Cannibalized Ad Sales',
-              value: Math.round(keywordCannibalization.cannibalizedAdSales),
-              note: `Overlap ROAS: ${keywordCannibalization.cannibalizedRoas.toFixed(2)}x`,
+              label: 'Campaign Ad Sales',
+              value: Math.round(campaignKeywords.totalCampaignAdSales),
+              note: `Avg MVP: ${campaignKeywords.overallAvgMvp !== null ? campaignKeywords.overallAvgMvp.toFixed(2) : '—'}`,
             },
           ],
           tables: {
-            Keyword_Summary: keywordCannibalization.summaryTable,
-            Keyword_Campaign_Breakdown: keywordCannibalization.flatBreakdownTable,
+            Campaign_Summary: campaignKeywords.summaryTable,
+            Campaign_Keywords_Breakdown: campaignKeywords.flatBreakdownTable,
           },
         });
-        triggerExcelDownload(
-          bytes,
-          `Keyword_Cannibalization_${selectedMonth.replace(/ /g, '_')}.xlsx`
-        );
+        triggerExcelDownload(bytes, `Campaign_Keywords_${safePeriod}.xlsx`);
         return;
       }
       if (compSubTab === 6) {
@@ -562,14 +599,19 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (compSubTab === 7) {
+        const fullCampKw = buildCampaignKeywordsAnalytics({
+          adRows: finalDf,
+          adColumns: finalColumns,
+          selectedMonth: 'All Months',
+        });
         const bytes = await exportCompactMomWorkbook({
           Monthly_Summary: momTables.monthlySummary,
           Campaign_MoM: momTables.campMom,
           AdType_MoM: momTables.adTypeMom,
           Asset_MoM: momTables.assetMom,
           Keyword_MoM: momTables.kwMom,
-          Keyword_Cannibalization: keywordCannibalization.summaryTable,
-          KW_Campaign_Breakdown: keywordCannibalization.flatBreakdownTable,
+          Campaign_Summary: fullCampKw.summaryTable,
+          Campaign_Keywords: fullCampKw.flatBreakdownTable,
           Weekly_MoM: momTables.weeklyMom,
         });
         triggerExcelDownload(bytes, 'All_MoM_Comparison_Tables_Compact.xlsx');
@@ -644,11 +686,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           exportSheets.Recommendation_Assets = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET');
         }
         if (otherDf.length > 0) exportSheets.Other_Ad_Types = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE');
+        const safePeriod = adDrillPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
-          title: `Ad Type Performance (${selectedMonth})`,
+          title: `Ad Type Performance (${adDrillPeriodLabel})`,
           tables: exportSheets,
         });
-        triggerExcelDownload(bytes, `Ad_Type_Performance_${selectedMonth.replace(/ /g, '_')}.xlsx`);
+        triggerExcelDownload(bytes, `Ad_Type_Performance_${safePeriod}.xlsx`);
         return;
       }
       if (drillSubTab === 1 && campCol) {
@@ -674,14 +717,42 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         };
         if (kwCol && kwExpTbl.rows.length > 0) drillSheets.Campaign_Keywords = kwExpTbl;
         if (cRecSub.length > 0 && cAssetTbl.rows.length > 0) drillSheets.Campaign_Rec_Assets = cAssetTbl;
+        const safePeriod = adDrillPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const safeCamp = activeCamp.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 22);
         const bytes = await exportRichSectionWorkbook({
-          title: `Campaign Drilldown — ${activeCamp}`,
+          title: `Campaign Drilldown (${adDrillPeriodLabel}) — ${activeCamp}`,
           tables: drillSheets,
         });
-        triggerExcelDownload(
-          bytes,
-          `Campaign_Drilldown_${activeCamp.replace(/ /g, '_').slice(0, 25)}.xlsx`
-        );
+        triggerExcelDownload(bytes, `Campaign_Drilldown_${safeCamp}_${safePeriod}.xlsx`);
+        return;
+      }
+      if (drillSubTab === 2) {
+        const safePeriod = kwCanPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const bytes = await exportRichSectionWorkbook({
+          title: `Keyword Cannibalization & Campaign Overlap (${kwCanPeriodLabel})`,
+          kpis: [
+            {
+              label: 'Overlapping Keywords (2+ Campaigns)',
+              value: keywordCannibalization.cannibalizedKeywordCount,
+              note: `Out of ${keywordCannibalization.totalKeywordCount} active keywords`,
+            },
+            {
+              label: 'Cannibalized Keyword Spend',
+              value: Math.round(keywordCannibalization.cannibalizedSpend),
+              note: `${keywordCannibalization.cannibalizedSpendPct.toFixed(2)}% of total KW spend`,
+            },
+            {
+              label: 'Cannibalized Ad Sales',
+              value: Math.round(keywordCannibalization.cannibalizedAdSales),
+              note: `Overlap ROAS: ${keywordCannibalization.cannibalizedRoas.toFixed(2)}x`,
+            },
+          ],
+          tables: {
+            Keyword_Summary: keywordCannibalization.summaryTable,
+            Keyword_Campaign_Breakdown: keywordCannibalization.flatBreakdownTable,
+          },
+        });
+        triggerExcelDownload(bytes, `Keyword_Cannibalization_${safePeriod}.xlsx`);
         return;
       }
     }
@@ -733,8 +804,9 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (insightsSubTab === 3) {
+        const safePeriod = effPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
-          title: `Efficiency Diagnostics (${selectedMonth})`,
+          title: `Efficiency Diagnostics (${effPeriodLabel})`,
           kpis: [
             {
               label: 'Zero-Sales Ad Spend Waste',
@@ -747,10 +819,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             Top_ROAS_Winners: efficiencyDiagnostics.winnersTable,
           },
         });
-        triggerExcelDownload(
-          bytes,
-          `Efficiency_Diagnostics_${selectedMonth.replace(/ /g, '_')}.xlsx`
-        );
+        triggerExcelDownload(bytes, `Efficiency_Diagnostics_${safePeriod}.xlsx`);
       }
     }
   }, [
@@ -777,11 +846,15 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     selMsMonth,
     momTables,
     kwCol,
-    effectiveKwMonths,
-    availableMonthsAsc,
-    effectiveKwStart,
-    effectiveKwEnd,
+    kwMonths,
+    kwStartDate,
+    kwEndDate,
+    kwPeriodLabel,
     kwSearchQuery,
+    campKwPeriodLabel,
+    adDrillPeriodLabel,
+    kwCanPeriodLabel,
+    effPeriodLabel,
     activeTrackerMonth,
     regionCityData,
     selCityMonth,
@@ -795,6 +868,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     dowAnalysis,
     efficiencyDiagnostics,
     keywordCannibalization,
+    campaignKeywords,
   ]);
 
   const latestExportRef = useRef(executeRichActiveExport);
@@ -816,7 +890,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         'Ad Type Comparison',
         'Asset Comparison',
         'Keyword Comparison',
-        'Keyword Cannibalization',
+        'Campaign → Keywords',
         'Weekly Comparison',
         'All MoM Tables',
       ];
@@ -824,7 +898,13 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     }
     if (mainTab === 3) return 'Daily Tracker';
     if (mainTab === 4) return 'City & Region';
-    if (mainTab === 5) return drillSubTab === 0 ? 'Ad Type Performance' : 'Campaign Drilldown';
+    if (mainTab === 5) {
+      return drillSubTab === 0
+        ? 'Ad Type Performance'
+        : drillSubTab === 1
+          ? 'Campaign Drilldown'
+          : 'Keyword Cannibalization';
+    }
     if (mainTab === 6) {
       const names = [
         'SKU Leaderboard',
@@ -1277,7 +1357,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               'Ad Type Comparison',
               'Asset Comparison',
               'Keyword Comparison',
-              'Keyword Cannibalization',
+              'Campaign → Keywords',
               'Weekly Comparison',
               'Download All MoM',
             ].map((t, idx) => (
@@ -1416,19 +1496,12 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             if (!kwCol) {
               return <div className="notice-info">Keyword column not found in uploaded ad files.</div>;
             }
-            const activeMonths =
-              effectiveKwMonths.length > 0 ? effectiveKwMonths : availableMonthsAsc;
-            let kwFiltered = finalDf.filter((r) => activeMonths.includes(r.Month));
-            if (effectiveKwStart || effectiveKwEnd) {
-              kwFiltered = kwFiltered.filter((r) => {
-                if (!r._date_dt) return false;
-                const dStr = formatDateYmd(r._date_dt);
-                if (!dStr) return false;
-                if (effectiveKwStart && dStr < effectiveKwStart) return false;
-                if (effectiveKwEnd && dStr > effectiveKwEnd) return false;
-                return true;
-              });
-            }
+            let kwFiltered = filterAdRowsByLocalPeriod(
+              finalDf,
+              kwMonths,
+              kwStartDate,
+              kwEndDate
+            );
             const kwQ = kwSearchQuery.trim().toLowerCase();
             if (kwQ) {
               kwFiltered = kwFiltered.filter((r) =>
@@ -1441,98 +1514,50 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               kwFiltered.length > 0 ? createMomComparisonTable(kwFiltered, kwCol) : null;
 
             return (
-              <div className="tab-panel-animate">
-                <h3 className="font-display text-base font-bold text-[#1E3A8A] mb-3">
-                  Keyword Performance &amp; Comparison
+              <div className="tab-panel-animate space-y-4">
+                <h3 className="font-display text-base font-bold text-[#1E3A8A] m-0">
+                  Keyword Performance &amp; Comparison ({kwPeriodLabel})
                 </h3>
 
-                <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4 mb-4 space-y-3">
-                  <div>
-                    <label className="form-label">
-                      Search Keywords by Term (e.g., &apos;ab&apos; shows all keywords containing &quot;ab&quot;)
-                    </label>
-                    <div className="relative max-w-md">
-                      <Search
-                        size={14}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                      />
-                      <input
-                        type="text"
-                        className="form-input"
-                        style={{ paddingLeft: '32px', paddingRight: kwSearchQuery ? '32px' : '12px' }}
-                        value={kwSearchQuery}
-                        onChange={(e) => setKwSearchQuery(e.target.value)}
-                        placeholder="Type any letters or term to filter keywords..."
-                      />
-                      {kwSearchQuery && (
-                        <button
-                          type="button"
-                          onClick={() => setKwSearchQuery('')}
-                          aria-label="Clear keyword search"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#1E3A8A] bg-transparent border-0 p-0.5 cursor-pointer"
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                <LocalPeriodFilterBar
+                  availableMonths={availableMonthsAsc}
+                  selectedMonths={kwMonths}
+                  onSelectedMonthsChange={setKwMonths}
+                  dateBounds={adDateBounds}
+                  startDate={kwStartDate}
+                  endDate={kwEndDate}
+                  onStartDateChange={setKwStartDate}
+                  onEndDateChange={setKwEndDate}
+                  scopeLabel="Keyword Comparison Month & Date Filter (does not affect Overall KPIs)"
+                />
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="form-label">Filter by Month(s)</label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {availableMonthsAsc.map((m) => {
-                          const checked = activeMonths.includes(m);
-                          return (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => {
-                                if (checked) {
-                                  setKwMonths(activeMonths.filter((x) => x !== m));
-                                } else {
-                                  setKwMonths([...activeMonths, m]);
-                                }
-                              }}
-                              className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer transition-colors ${
-                                checked
-                                  ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                                  : 'bg-white text-slate-600 border-slate-200 hover:border-[#1D4ED8]/60'
-                              }`}
-                            >
-                              {m}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="form-label">Filter by Date Range</label>
-                      {kwDateBounds ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="date"
-                            className="form-input"
-                            value={effectiveKwStart}
-                            min={kwDateBounds.min}
-                            max={kwDateBounds.max}
-                            onChange={(e) => setKwStartDate(e.target.value)}
-                          />
-                          <span className="text-xs text-slate-500 shrink-0">to</span>
-                          <input
-                            type="date"
-                            className="form-input"
-                            value={effectiveKwEnd}
-                            min={kwDateBounds.min}
-                            max={kwDateBounds.max}
-                            onChange={(e) => setKwEndDate(e.target.value)}
-                          />
-                        </div>
-                      ) : (
-                        <div className="text-xs text-slate-500">No valid dates available.</div>
-                      )}
-                    </div>
+                <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3.5">
+                  <label className="form-label">
+                    Search Keywords by Term (e.g., &apos;ab&apos; shows all keywords containing &quot;ab&quot;)
+                  </label>
+                  <div className="relative max-w-md">
+                    <Search
+                      size={14}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    />
+                    <input
+                      type="text"
+                      className="form-input"
+                      style={{ paddingLeft: '32px', paddingRight: kwSearchQuery ? '32px' : '12px' }}
+                      value={kwSearchQuery}
+                      onChange={(e) => setKwSearchQuery(e.target.value)}
+                      placeholder="Type any letters or term to filter keywords..."
+                    />
+                    {kwSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setKwSearchQuery('')}
+                        aria-label="Clear keyword search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#1E3A8A] bg-transparent border-0 p-0.5 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1557,10 +1582,23 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {compSubTab === 5 && (
             <div className="tab-panel-animate">
-              <KeywordCannibalizationPanel
-                analytics={keywordCannibalization}
+              <CampaignKeywordsPanel
+                analytics={campaignKeywords}
                 selectedMonth={selectedMonth}
-                showKpis
+                periodLabel={campKwPeriodLabel}
+                periodFilterBar={
+                  <LocalPeriodFilterBar
+                    availableMonths={availableMonthsAsc}
+                    selectedMonths={campKwMonths}
+                    onSelectedMonthsChange={setCampKwMonths}
+                    dateBounds={adDateBounds}
+                    startDate={campKwStartDate}
+                    endDate={campKwEndDate}
+                    onStartDateChange={setCampKwStartDate}
+                    onEndDateChange={setCampKwEndDate}
+                    scopeLabel="Campaign → Keywords Month & Date Filter (does not affect Overall KPIs)"
+                  />
+                }
                 onExport={executeRichActiveExport}
               />
             </div>
@@ -1596,8 +1634,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </h3>
               <p className="text-sm text-slate-600 mb-4">
                 Exports a bordered, Arial-formatted Excel workbook containing separate sheets for Monthly
-                Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, Keyword Cannibalization,
-                Keyword Campaign Breakdown, and Weekly MoM.
+                Summary, Campaign MoM, Ad Type MoM, Asset MoM, Keyword MoM, Campaign Summary,
+                Campaign Keywords Breakdown, and Weekly MoM.
               </p>
               <button
                 type="button"
@@ -1869,6 +1907,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             {[
               'Ad Type Performance (Manual & Recommendation)',
               'Campaign Drilldown (Keywords & Recommendation Assets)',
+              'Keyword Cannibalization (Campaign Overlap)',
             ].map((t, idx) => (
               <button
                 key={t}
@@ -1893,28 +1932,38 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             const assetWiseTbl = computeAdPerfRows(recDf, 'Asset_Clean', 'ASSET');
             const otherTbl = computeAdPerfRows(otherDf, '_ad_bucket', 'AD TYPE');
 
-            const exportSheets: Record<string, FlatTable> = {};
-            if (manualDf.length > 0) exportSheets.Manual_Ads = manualTbl;
-            if (recDf.length > 0) {
-              exportSheets.Recommendation_Overall = recOverallTbl;
-              exportSheets.Recommendation_Assets = assetWiseTbl;
-            }
-            if (otherDf.length > 0) exportSheets.Other_Ad_Types = otherTbl;
+            const hasAnyDrillRows = manualDf.length > 0 || recDf.length > 0 || otherDf.length > 0;
 
             return (
               <div className="tab-panel-animate space-y-5">
+                <LocalPeriodFilterBar
+                  availableMonths={availableMonthsAsc}
+                  selectedMonths={adDrillMonths}
+                  onSelectedMonthsChange={setAdDrillMonths}
+                  dateBounds={adDateBounds}
+                  startDate={adDrillStartDate}
+                  endDate={adDrillEndDate}
+                  onStartDateChange={setAdDrillStartDate}
+                  onEndDateChange={setAdDrillEndDate}
+                  scopeLabel="Ad Type & Drilldown Month & Date Filter (does not affect Overall KPIs)"
+                />
+
                 <div>
-                  <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">1. Manual Ads Performance</h4>
+                  <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
+                    1. Manual Ads Performance ({adDrillPeriodLabel})
+                  </h4>
                   {manualDf.length > 0 ? (
                     <DataTable table={manualTbl} />
                   ) : (
-                    <div className="notice-info">No Manual Ads rows found for the selected month filter.</div>
+                    <div className="notice-info">
+                      No Manual Ads rows found for {adDrillPeriodLabel}.
+                    </div>
                   )}
                 </div>
 
                 <div>
                   <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
-                    2. Recommendation Ads Overall Performance
+                    2. Recommendation Ads Overall Performance ({adDrillPeriodLabel})
                   </h4>
                   {recDf.length > 0 ? (
                     <>
@@ -1926,7 +1975,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     </>
                   ) : (
                     <div className="notice-info">
-                      No Recommendation Ads rows found for the selected month filter.
+                      No Recommendation Ads rows found for {adDrillPeriodLabel}.
                     </div>
                   )}
                 </div>
@@ -1934,23 +1983,17 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 {otherDf.length > 0 && (
                   <div>
                     <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
-                      3. Other Ad Types Performance
+                      3. Other Ad Types Performance ({adDrillPeriodLabel})
                     </h4>
                     <DataTable table={otherTbl} />
                   </div>
                 )}
 
-                {Object.keys(exportSheets).length > 0 && (
+                {hasAnyDrillRows && (
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={async () => {
-                      const bytes = await exportCompactMomWorkbook(exportSheets);
-                      triggerExcelDownload(
-                        bytes,
-                        `Ad_Type_Performance_${selectedMonth.replace(/ /g, '_')}.xlsx`
-                      );
-                    }}
+                    onClick={executeRichActiveExport}
                   >
                     <Download size={14} />
                     <span>Download Ad Type &amp; Asset Performance (.xlsx)</span>
@@ -1989,9 +2032,31 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                 : { kind: 'flat' as const, columns: [], rows: [] };
 
             return (
-              <div className="tab-panel-animate">
-                <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">Campaign-Wise Overview</h4>
-                <DataTable table={campOverviewTbl} />
+              <div className="tab-panel-animate space-y-4">
+                <LocalPeriodFilterBar
+                  availableMonths={availableMonthsAsc}
+                  selectedMonths={adDrillMonths}
+                  onSelectedMonthsChange={setAdDrillMonths}
+                  dateBounds={adDateBounds}
+                  startDate={adDrillStartDate}
+                  endDate={adDrillEndDate}
+                  onStartDateChange={setAdDrillStartDate}
+                  onEndDateChange={setAdDrillEndDate}
+                  scopeLabel="Campaign Drilldown Month & Date Filter (does not affect Overall KPIs)"
+                />
+
+                <div>
+                  <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
+                    Campaign-Wise Overview ({adDrillPeriodLabel})
+                  </h4>
+                  {campOverviewTbl.rows.length > 0 ? (
+                    <DataTable table={campOverviewTbl} />
+                  ) : (
+                    <div className="notice-info">
+                      No campaign rows found for {adDrillPeriodLabel}.
+                    </div>
+                  )}
+                </div>
 
                 {campChoices.length > 0 && (
                   <>
@@ -2013,7 +2078,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     {activeCamp && (
                       <div className="pt-2">
                         <div className="text-sm font-bold text-[#1E3A8A] mb-3">
-                          Expanded View for Campaign: {activeCamp}
+                          Expanded View for Campaign: {activeCamp} ({adDrillPeriodLabel})
                         </div>
 
                         {kwCol ? (
@@ -2045,22 +2110,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                         <button
                           type="button"
                           className="btn-primary"
-                          onClick={async () => {
-                            const drillSheets: Record<string, FlatTable> = {
-                              Campaign_Overview: campOverviewTbl,
-                            };
-                            if (kwCol && kwExpTbl.rows.length > 0) {
-                              drillSheets.Campaign_Keywords = kwExpTbl;
-                            }
-                            if (cRecSub.length > 0 && cAssetTbl.rows.length > 0) {
-                              drillSheets.Campaign_Rec_Assets = cAssetTbl;
-                            }
-                            const bytes = await exportCompactMomWorkbook(drillSheets);
-                            triggerExcelDownload(
-                              bytes,
-                              `Campaign_Drilldown_${activeCamp.replace(/ /g, '_').slice(0, 25)}.xlsx`
-                            );
-                          }}
+                          onClick={executeRichActiveExport}
                         >
                           <Download size={14} />
                           <span>Download Campaign &amp; Expanded Drilldown (.xlsx)</span>
@@ -2072,6 +2122,31 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               </div>
             );
           })()}
+
+          {drillSubTab === 2 && (
+            <div className="tab-panel-animate">
+              <KeywordCannibalizationPanel
+                analytics={keywordCannibalization}
+                selectedMonth={selectedMonth}
+                periodLabel={kwCanPeriodLabel}
+                periodFilterBar={
+                  <LocalPeriodFilterBar
+                    availableMonths={availableMonthsAsc}
+                    selectedMonths={kwCanMonths}
+                    onSelectedMonthsChange={setKwCanMonths}
+                    dateBounds={adDateBounds}
+                    startDate={kwCanStartDate}
+                    endDate={kwCanEndDate}
+                    onStartDateChange={setKwCanStartDate}
+                    onEndDateChange={setKwCanEndDate}
+                    scopeLabel="Keyword Cannibalization Month & Date Filter (does not affect Overall KPIs)"
+                  />
+                }
+                showKpis
+                onExport={executeRichActiveExport}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2218,9 +2293,21 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {insightsSubTab === 3 && (
             <div className="tab-panel-animate space-y-5">
+              <LocalPeriodFilterBar
+                availableMonths={availableMonthsAsc}
+                selectedMonths={effMonths}
+                onSelectedMonthsChange={setEffMonths}
+                dateBounds={adDateBounds}
+                startDate={effStartDate}
+                endDate={effEndDate}
+                onStartDateChange={setEffStartDate}
+                onEndDateChange={setEffEndDate}
+                scopeLabel="Efficiency Diagnostics Month & Date Filter (does not affect Overall KPIs)"
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="kpi-card">
-                  <div className="kpi-label">Zero-Sales Ad Spend Waste ({selectedMonth})</div>
+                  <div className="kpi-label">Zero-Sales Ad Spend Waste ({effPeriodLabel})</div>
                   <div className="kpi-value text-[#4F46E5]">
                     ₹{Math.round(efficiencyDiagnostics.totalWastedSpend).toLocaleString('en-US')}
                   </div>
@@ -2235,23 +2322,23 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
               <div>
                 <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
-                  Zero-Sales Spend Drain (Ranked by Highest Spend)
+                  Zero-Sales Spend Drain ({effPeriodLabel} · Ranked by Highest Spend)
                 </h4>
                 {efficiencyDiagnostics.wasteTable.rows.length > 0 ? (
                   <DataTable table={efficiencyDiagnostics.wasteTable} />
                 ) : (
-                  <div className="notice-info">No zero-sales spend waste detected for this period.</div>
+                  <div className="notice-info">No zero-sales spend waste detected for {effPeriodLabel}.</div>
                 )}
               </div>
 
               <div>
                 <h4 className="text-sm font-bold text-[#1E3A8A] mb-2">
-                  Top High-ROAS Performers (Top 50)
+                  Top High-ROAS Performers ({effPeriodLabel} · Top 50)
                 </h4>
                 {efficiencyDiagnostics.winnersTable.rows.length > 0 ? (
                   <DataTable table={efficiencyDiagnostics.winnersTable} />
                 ) : (
-                  <div className="notice-info">No revenue-generating keywords/campaigns detected.</div>
+                  <div className="notice-info">No revenue-generating keywords/campaigns detected for {effPeriodLabel}.</div>
                 )}
               </div>
 

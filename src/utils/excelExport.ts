@@ -30,6 +30,8 @@ const DECIMAL_COLS = new Set([
   'TROAS',
   'AOV',
   'AOV (₹)',
+  'CPA',
+  'CPA (₹)',
   'DIRECT ROAS',
   'TOTAL ROAS',
   'DRR',
@@ -43,7 +45,10 @@ const DECIMAL_COLS = new Set([
   'DOH (DAYS)',
   'REGIONAL DOH',
   'TOTAL DOH (+INC)',
+  'NET COVER (+INC)',
   'HALO RATIO',
+  'AVG MVP',
+  'MOST VIEWED POSITION',
 ]);
 
 const PCT_COLS = new Set([
@@ -58,6 +63,7 @@ const PCT_COLS = new Set([
   'STOCK SHARE %',
   'ALLOCATION GAP %',
   'CTR %',
+  'ATC %',
 ]);
 
 export interface ExportKpiItem {
@@ -120,8 +126,8 @@ function writeCellValue(
       cell.value = rounded / 100.0;
       cell.numFmt = '0.00%';
     } else if (MONEY_COLS.has(colU)) {
-      cell.value = Math.round(val);
-      cell.numFmt = '#,##0';
+      cell.value = rounded;
+      cell.numFmt = Math.abs(rounded - Math.round(rounded)) < 1e-6 ? '#,##0' : '#,##0.00';
     } else if (DECIMAL_COLS.has(colU)) {
       cell.value = rounded;
       cell.numFmt = '#,##0.00';

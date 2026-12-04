@@ -226,6 +226,7 @@ export function buildInventoryCoverAnalytics(params: {
   hierarchyMode: HierarchyViewMode;
   regionFilter: string;
   searchQuery: string;
+  targetCoverDays?: number;
 }): InventoryCoverSummary {
   const {
     inventoryRows,
@@ -237,6 +238,7 @@ export function buildInventoryCoverAnalytics(params: {
     hierarchyMode,
     regionFilter,
     searchQuery,
+    targetCoverDays = 30,
   } = params;
 
   const regionKeyFn = (r: { region: string; zone: string }) =>
@@ -653,7 +655,23 @@ export function buildInventoryCoverAnalytics(params: {
   const totalInv30dSold = Math.round(invScoped.reduce((s, r) => s + r.unitsSold30d, 0));
   const totalSalesGross = round2(computedSkus.reduce((s, x) => s + x.salesGross, 0));
   const totalSalesUnits = computedSkus.reduce((s, x) => s + x.salesUnits, 0);
-  const totalSalesOrders = computedSkus.reduce((s, x) => s + x.salesOrders, 0);
+  let totalSalesOrders = 0;
+  if (orderCol) {
+    const matchedOrderIds = new Set<string>();
+    for (const x of computedSkus) {
+      if (!x.salesAgg) continue;
+      const srcSet =
+        regionFilter === 'All Regions'
+          ? x.salesAgg.ordersSet
+          : x.salesAgg.byRegion.get(regionFilter)?.ordersSet;
+      if (srcSet) {
+        for (const oid of srcSet) matchedOrderIds.add(oid);
+      }
+    }
+    totalSalesOrders = matchedOrderIds.size;
+  } else {
+    totalSalesOrders = computedSkus.reduce((s, x) => s + x.salesOrders, 0);
+  }
   const overallReportSalesGross = round2(filteredSales.reduce((s, r) => s + (r._gross_amt || 0), 0));
   const overallReportSalesUnits = Math.round(filteredSales.reduce((s, r) => s + (r._qty || 0), 0));
   const overallDrr = round2(computedSkus.reduce((s, x) => s + x.activeDrr, 0));
@@ -1034,6 +1052,9 @@ export function buildInventoryCoverAnalytics(params: {
   // 3. Detailed SKU-Wise Inventory & Sales DRR Mapping Table (grouped internally by Item ID, Item ID hidden)
   const skuMappingRows: DataRow[] = filteredSkus.map((s) => {
     const b = s.bucket;
+    const effectiveStock = b.totalSellable + b.incoming;
+    const suggestedReorderQty =
+      s.activeDrr > 0 ? Math.max(0, Math.ceil(s.activeDrr * targetCoverDays - effectiveStock)) : 0;
     return {
       'ITEM NAME': b.itemName,
       MRP: s.mrpDisplay,
@@ -1044,6 +1065,8 @@ export function buildInventoryCoverAnalytics(params: {
       'LAST 30 DAYS SOLD': Math.round(b.unitsSold30d),
       DRR: s.activeDrr,
       'DOH (DAYS)': s.doh ?? '—',
+      'NET COVER (+INC)': s.totalDohWithIncoming ?? '—',
+      'SUGGESTED REORDER QTY': suggestedReorderQty,
       'EST. STOCKOUT DATE': s.estCoverDate,
       STATUS: s.depletionStatus,
     };
@@ -1053,8 +1076,10 @@ export function buildInventoryCoverAnalytics(params: {
     const sumNum = (col: string) =>
       skuMappingRows.reduce((acc, row) => acc + (Number(row[col]) || 0), 0);
     const fSell = sumNum('TOTAL SELLABLE');
+    const fIncoming = filteredSkus.reduce((acc, x) => acc + Math.round(x.bucket.incoming), 0);
     const fActiveDrr = round2(sumNum('DRR'));
     const fDoh = fActiveDrr > 0 ? round2(fSell / fActiveDrr) : null;
+    const fNetDoh = fActiveDrr > 0 ? round2((fSell + fIncoming) / fActiveDrr) : null;
 
     skuMappingRows.push({
       'ITEM NAME': `Grand Total (${skuMappingRows.length} SKUs)`,
@@ -1066,6 +1091,8 @@ export function buildInventoryCoverAnalytics(params: {
       'LAST 30 DAYS SOLD': sumNum('LAST 30 DAYS SOLD'),
       DRR: fActiveDrr,
       'DOH (DAYS)': fDoh ?? '—',
+      'NET COVER (+INC)': fNetDoh ?? '—',
+      'SUGGESTED REORDER QTY': sumNum('SUGGESTED REORDER QTY'),
       'EST. STOCKOUT DATE': formatCoverDate(fDoh, fSell, fActiveDrr),
       STATUS: classifyDepletionStatus(fDoh, fSell, fActiveDrr),
     });
@@ -1083,6 +1110,8 @@ export function buildInventoryCoverAnalytics(params: {
       'LAST 30 DAYS SOLD',
       'DRR',
       'DOH (DAYS)',
+      'NET COVER (+INC)',
+      'SUGGESTED REORDER QTY',
       'EST. STOCKOUT DATE',
       'STATUS',
     ],

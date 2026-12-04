@@ -1,7 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, X } from 'lucide-react';
-import type { AnyTable, DataRow, MultiIndexPivotTable } from '../types/analytics';
-import { formatDashboardValue } from '../utils/analytics';
+import type { AnyTable, DataRow, MultiIndexPivotTable, RoasTrendMeta } from '../types/analytics';
+import { formatDashboardValue, round2 } from '../utils/analytics';
+import {
+  buildExcelHtmlTable,
+  buildExcelTsv,
+  copyGridToExcel,
+  copyTextSafe,
+  type GridCopyCell,
+  stripUiSigns,
+  stripUiSignsMultiline,
+} from '../utils/clipboardCopy';
+import { RoasTrendIndicator } from './RoasTrendIndicator';
+
+export { copyTextSafe };
 
 type MultiIndexRow = MultiIndexPivotTable['rows'][number];
 
@@ -18,103 +30,13 @@ interface SortConfig {
   dir: SortDir;
 }
 
-interface CellStyleMeta {
-  bold?: boolean;
-  align?: 'left' | 'center' | 'right';
-  bg?: string;
-  color?: string;
-}
-
-interface GridCell {
-  text: string;
-  meta?: CellStyleMeta;
-}
-
-export function copyTextSafe(text: string): Promise<boolean> {
-  if (typeof window !== 'undefined' && window.navigator?.clipboard?.writeText) {
-    return window.navigator.clipboard
-      .writeText(text)
-      .then(() => true)
-      .catch(() => fallbackCopy(text));
-  }
-  return Promise.resolve(fallbackCopy(text));
-}
-
-function fallbackCopy(text: string): boolean {
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function buildHtmlGrid(rows: Array<Array<GridCell | null>>, headerRowCount = 0): string {
-  const trs = rows
-    .map((cols, rIdx) => {
-      const isHeader = rIdx < headerRowCount;
-      const tag = isHeader ? 'th' : 'td';
-      const cells = cols
-        .map((cell) => {
-          if (!cell) {
-            return `<${tag} style="border:1px solid #cbd5e1;padding:6px 10px;font-family:Arial,Helvetica,sans-serif;font-size:10pt;"></${tag}>`;
-          }
-          const align = cell.meta?.align ?? (isHeader ? 'center' : 'center');
-          const weight = cell.meta?.bold || isHeader ? '700' : '400';
-          const bg = cell.meta?.bg ?? (isHeader ? '#eff6ff' : '#ffffff');
-          const color = cell.meta?.color ?? (isHeader ? '#1e3a8a' : '#0f172a');
-          return `<${tag} style="border:1px solid #cbd5e1;padding:6px 10px;font-family:Arial,Helvetica,sans-serif;font-size:10pt;font-weight:${weight};text-align:${align};background-color:${bg};color:${color};white-space:nowrap;">${escapeHtml(cell.text)}</${tag}>`;
-        })
-        .join('');
-      return `<tr>${cells}</tr>`;
-    })
-    .join('');
-
-  return `<table style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;font-size:10pt;">${trs}</table>`;
-}
+type GridCell = GridCopyCell;
 
 async function copyFormattedGrid(
   rows: Array<Array<GridCell | null>>,
   headerRowCount = 0
 ): Promise<boolean> {
-  const tsv = rows
-    .map((cols) => cols.map((c) => (c ? c.text : '')).join('\t'))
-    .join('\n');
-
-  if (
-    typeof window !== 'undefined' &&
-    window.navigator?.clipboard?.write &&
-    typeof ClipboardItem !== 'undefined'
-  ) {
-    try {
-      const html = buildHtmlGrid(rows, headerRowCount);
-      await window.navigator.clipboard.write([
-        new ClipboardItem({
-          'text/plain': new Blob([tsv], { type: 'text/plain' }),
-          'text/html': new Blob([html], { type: 'text/html' }),
-        }),
-      ]);
-      return true;
-    } catch {
-      return copyTextSafe(tsv);
-    }
-  }
-  return copyTextSafe(tsv);
+  return copyGridToExcel(rows, headerRowCount);
 }
 
 const MONTH_MAP: Record<string, number> = {
@@ -426,7 +348,7 @@ export const DataTable: React.FC<DataTableProps> = ({
         const isTotal = isMultiTotalRow(row);
         if (cIdx === 0) {
           return {
-            text: row.indexValue,
+            text: stripUiSigns(row.indexValue),
             meta: {
               align: 'left',
               bold: true,
@@ -438,7 +360,7 @@ export const DataTable: React.FC<DataTableProps> = ({
         const col = table.columns[cIdx - 1];
         if (!col) return null;
         return {
-          text: formatDashboardValue(row.values[col.key], col.metric),
+          text: stripUiSigns(formatDashboardValue(row.values[col.key], col.metric)),
           meta: {
             align: 'center',
             bold: isTotal,
@@ -485,7 +407,7 @@ export const DataTable: React.FC<DataTableProps> = ({
       }
 
       return {
-        text: formatDashboardValue(row[col], col),
+        text: stripUiSigns(formatDashboardValue(row[col], col)),
         meta: { align, bold, bg, color },
       };
     },
@@ -641,6 +563,89 @@ export const DataTable: React.FC<DataTableProps> = ({
     return () => document.removeEventListener('keydown', onDocKeyDown);
   }, [selectedCells, handleCopySelectedCells]);
 
+  const handleNativeCopy = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      const nativeSel = window.getSelection();
+      const nativeText = nativeSel?.toString() ?? '';
+
+      if (selectedCells.size > 0 && !(selectedCells.size === 1 && nativeText.length > 0)) {
+        const rowSet = new Set<number>();
+        const colSet = new Set<number>();
+        for (const k of selectedCells) {
+          const [rStr, cStr] = k.split(':');
+          const r = Number(rStr);
+          const c = Number(cStr);
+          if (Number.isInteger(r) && Number.isInteger(c)) {
+            rowSet.add(r);
+            colSet.add(c);
+          }
+        }
+        const rowsSorted = Array.from(rowSet).sort((a, b) => a - b);
+        const colsSorted = Array.from(colSet).sort((a, b) => a - b);
+        const gridRows = rowsSorted.map((r) =>
+          colsSorted.map((c) => (selectedCells.has(cellKey(r, c)) ? getCellEntry(r, c) : null))
+        );
+        if (gridRows.length > 0) {
+          e.preventDefault();
+          e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+          e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+          flashCopied('selection');
+          return;
+        }
+      }
+
+      if (nativeSel && !nativeSel.isCollapsed && tableRef.current) {
+        const allCells = Array.from(
+          tableRef.current.querySelectorAll<HTMLTableCellElement>('tbody td[data-r][data-c]')
+        );
+        const touched = allCells.filter((el) => nativeSel.containsNode(el, true));
+        if (touched.length > 1) {
+          const picked = new Set<string>();
+          const rowSet = new Set<number>();
+          const colSet = new Set<number>();
+          for (const el of touched) {
+            const r = Number(el.dataset.r);
+            const c = Number(el.dataset.c);
+            if (Number.isInteger(r) && Number.isInteger(c)) {
+              picked.add(cellKey(r, c));
+              rowSet.add(r);
+              colSet.add(c);
+            }
+          }
+          const rowsSorted = Array.from(rowSet).sort((a, b) => a - b);
+          const colsSorted = Array.from(colSet).sort((a, b) => a - b);
+          const gridRows = rowsSorted.map((r) =>
+            colsSorted.map((c) => (picked.has(cellKey(r, c)) ? getCellEntry(r, c) : null))
+          );
+          if (gridRows.length > 0) {
+            e.preventDefault();
+            e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+            e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+            flashCopied('selection');
+            return;
+          }
+        }
+
+        if (nativeText) {
+          e.preventDefault();
+          const cleaned = stripUiSignsMultiline(nativeText);
+          e.clipboardData.setData('text/plain', cleaned);
+          e.clipboardData.setData(
+            'text/html',
+            buildExcelHtmlTable(
+              cleaned.split(/\r?\n/).map((line) =>
+                line.split('\t').map((cell) => ({ text: cell }))
+              ),
+              0
+            )
+          );
+          flashCopied('selection');
+        }
+      }
+    },
+    [selectedCells, getCellEntry, flashCopied]
+  );
+
   if (!table || table.rows.length === 0) {
     return null;
   }
@@ -784,7 +789,7 @@ export const DataTable: React.FC<DataTableProps> = ({
       <div className="mb-3" ref={wrapRef}>
         {renderToolbar(sortedMultiRows.length)}
 
-        <div className="data-table-wrap">
+        <div className="data-table-wrap" onCopy={handleNativeCopy}>
           <table ref={tableRef} className="data-table">
             <thead>
               <tr>
@@ -852,6 +857,30 @@ export const DataTable: React.FC<DataTableProps> = ({
                     {table.columns.map((col, mIdx) => {
                       const cIdx = mIdx + 1;
                       const isSel = selectedCells.has(cellKey(rIdx, cIdx));
+                      let roasTrend: RoasTrendMeta | null = null;
+                      if (table.months.length >= 2 && col.metric.toUpperCase() === 'ROAS') {
+                        const monthPos = table.months.indexOf(col.month);
+                        if (monthPos >= 1) {
+                          const prevMonth = table.months[monthPos - 1];
+                          const currSpends = Number(row.values[`${col.month}__Spends`] ?? 0);
+                          const prevSpends = Number(row.values[`${prevMonth}__Spends`] ?? 0);
+                          const currRoas = round2(Number(row.values[col.key] ?? 0));
+                          const prevRoas = round2(Number(row.values[`${prevMonth}__ROAS`] ?? 0));
+                          if (currSpends > 0 && (prevSpends > 0 || prevRoas > 0)) {
+                            const delta = round2(currRoas - prevRoas);
+                            if (delta !== 0) {
+                              roasTrend = {
+                                dir: delta > 0 ? 'up' : 'down',
+                                prevRoas,
+                                currRoas,
+                                delta,
+                                prevMonth,
+                                currMonth: col.month,
+                              };
+                            }
+                          }
+                        }
+                      }
                       return (
                         <td
                           key={col.key}
@@ -861,7 +890,10 @@ export const DataTable: React.FC<DataTableProps> = ({
                           onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
                           className={`data-td tabular-nums ${isSel ? 'data-td-selected' : ''}`}
                         >
-                          {formatDashboardValue(row.values[col.key], col.metric)}
+                          <span className="inline-flex items-center justify-center">
+                            <span>{formatDashboardValue(row.values[col.key], col.metric)}</span>
+                            {roasTrend && <RoasTrendIndicator trend={roasTrend} />}
+                          </span>
                         </td>
                       );
                     })}
@@ -881,7 +913,7 @@ export const DataTable: React.FC<DataTableProps> = ({
     <div className="mb-3" ref={wrapRef}>
       {renderToolbar(sortedFlatRows.length)}
 
-      <div className="data-table-wrap">
+      <div className="data-table-wrap" onCopy={handleNativeCopy}>
         <table
           ref={tableRef}
           className="data-table"
@@ -993,6 +1025,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                           lineHeight: 1.35,
                         }
                       : undefined;
+                    const flatTrend = table.roasTrends?.[firstVal]?.[col];
                     return (
                       <td
                         key={col}
@@ -1005,7 +1038,10 @@ export const DataTable: React.FC<DataTableProps> = ({
                         }`}
                         style={cellStyle}
                       >
-                        {formatDashboardValue(row[col], col)}
+                        <span className={cIdx === 0 && highlightRegionRows ? '' : 'inline-flex items-center justify-center'}>
+                          <span>{formatDashboardValue(row[col], col)}</span>
+                          {flatTrend && <RoasTrendIndicator trend={flatTrend} />}
+                        </span>
                       </td>
                     );
                   })}

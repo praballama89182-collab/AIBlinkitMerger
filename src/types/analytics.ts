@@ -64,10 +64,20 @@ export interface MultiIndexPivotTable {
   }>;
 }
 
+export interface RoasTrendMeta {
+  dir: 'up' | 'down';
+  prevRoas: number;
+  currRoas: number;
+  delta: number;
+  prevMonth: string;
+  currMonth: string;
+}
+
 export interface FlatTable {
   kind: 'flat';
   columns: string[];
   rows: DataRow[];
+  roasTrends?: Record<string, Record<string, RoasTrendMeta>>;
 }
 
 export type AnyTable = FlatTable | MultiIndexPivotTable;

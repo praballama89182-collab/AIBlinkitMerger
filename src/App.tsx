@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { Check, Copy, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { type ActiveSubTabExportInfo, DashboardTabs } from './components/DashboardTabs';
 import { copyTextSafe } from './components/DataTable';
 import { CompactUploadGroup, SingleInventoryUploadCard } from './components/FileUploadSlot';
@@ -34,6 +34,7 @@ export function App() {
   const [activeSubTabExport, setActiveSubTabExport] =
     useState<ActiveSubTabExportInfo | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
 
   const [activeNav, setActiveNav] = useState<NavSection>('uploads');
   const [mainTab, setMainTab] = useState<number>(0);
@@ -117,12 +118,10 @@ export function App() {
   }, [inventoryFile]);
 
   const availableMonthsAsc = useMemo(() => {
-    const adMonths =
-      adData && adData.finalDf.length > 0 ? getCalendarMonthsAsc(adData.finalDf) : [];
-    const salesMonths =
-      salesData.masterSalesDf.length > 0 ? getCalendarMonthsAsc(salesData.masterSalesDf) : [];
-    const combined = Array.from(new Set([...adMonths, ...salesMonths]));
-    return combined;
+    return getCalendarMonthsAsc([
+      ...(adData?.finalDf ?? []),
+      ...salesData.masterSalesDf,
+    ]);
   }, [adData, salesData.masterSalesDf]);
 
   const effectiveSelectedMonth =
@@ -195,17 +194,22 @@ export function App() {
   }, [filteredDf, hasSalesData, salesData.masterSalesDf, effectiveSelectedMonth]);
 
   const masterSheets = useMemo(() => {
-    if (!adData || adData.finalDf.length === 0) return [];
+    const hasAd = Boolean(adData && adData.finalDf.length > 0);
+    const hasSales = salesData.masterSalesDf.length > 0;
+    const hasInv = Boolean(inventoryData && inventoryData.rows.length > 0);
+    if (!hasAd && !hasSales && !hasInv) return [];
+
     const sheets = buildMasterWorkbookSheets(
-      adData.finalDf,
-      adData.columns,
+      adData?.finalDf ?? [],
+      adData?.columns ?? [],
       salesData.masterSalesDf,
-      adData.consolidatedRawTabs
+      adData?.consolidatedRawTabs ?? {}
     );
     if (inventoryData && inventoryData.rows.length > 0) {
-      const cols = inventoryData.columns.length > 0
-        ? inventoryData.columns
-        : Object.keys(inventoryData.rows[0]);
+      const cols =
+        inventoryData.columns.length > 0
+          ? inventoryData.columns
+          : Object.keys(inventoryData.rows[0]);
       sheets.push({
         sheetName: 'Inventory Dump',
         columns: cols,
@@ -221,50 +225,107 @@ export function App() {
     return sheets;
   }, [adData, salesData.masterSalesDf, inventoryData]);
 
-  const assignFilesIntoSlots = (
+  const hasMasterExport = masterSheets.length > 0;
+
+  const getFileFingerprint = (f: File) =>
+    `${f.name.trim().toLowerCase()}::${f.size}::${f.lastModified}`;
+
+  const deduplicateIncoming = (
     prev: Array<File | null>,
+    incoming: File[],
+    replaceIdx: number | null
+  ): { accepted: File[]; skippedNames: string[] } => {
+    const existingKeys = new Set<string>();
+    prev.forEach((f, idx) => {
+      if (f && idx !== replaceIdx) {
+        existingKeys.add(getFileFingerprint(f));
+      }
+    });
+    const accepted: File[] = [];
+    const skippedNames: string[] = [];
+    for (const file of incoming) {
+      const fp = getFileFingerprint(file);
+      if (existingKeys.has(fp)) {
+        skippedNames.push(file.name);
+      } else {
+        existingKeys.add(fp);
+        accepted.push(file);
+      }
+    }
+    return { accepted, skippedNames };
+  };
+
+  const assignFilesIntoSlots = (
+    current: Array<File | null>,
+    setter: React.Dispatch<React.SetStateAction<Array<File | null>>>,
     startIdx: number,
-    files: File[]
-  ): Array<File | null> => {
-    const next = [...prev];
-    if (files.length === 1) {
-      next[startIdx] = files[0];
-      return next;
+    files: File[],
+    groupLabel: string
+  ) => {
+    const { accepted, skippedNames } = deduplicateIncoming(
+      current,
+      files,
+      files.length === 1 ? startIdx : null
+    );
+    if (skippedNames.length > 0) {
+      setDuplicateNotice(
+        `Skipped duplicate ${groupLabel} file${skippedNames.length > 1 ? 's' : ''}: ${skippedNames.join(', ')}`
+      );
+    } else if (accepted.length > 0) {
+      setDuplicateNotice(null);
+    }
+    if (accepted.length === 0) return;
+
+    const next = [...current];
+    if (accepted.length === 1 && files.length === 1) {
+      next[startIdx] = accepted[0];
+      setter(next);
+      return;
     }
     let fileCursor = 0;
-    for (let i = startIdx; i < next.length && fileCursor < files.length; i++) {
+    for (let i = startIdx; i < next.length && fileCursor < accepted.length; i++) {
       if (!next[i] || i === startIdx) {
-        next[i] = files[fileCursor++];
+        next[i] = accepted[fileCursor++];
       }
     }
-    for (let i = 0; i < next.length && fileCursor < files.length; i++) {
+    for (let i = 0; i < next.length && fileCursor < accepted.length; i++) {
       if (!next[i]) {
-        next[i] = files[fileCursor++];
+        next[i] = accepted[fileCursor++];
       }
     }
-    return next;
+    setter(next);
   };
 
   const handleBatchAssign = (
+    current: Array<File | null>,
     setter: React.Dispatch<React.SetStateAction<Array<File | null>>>,
-    files: File[]
+    files: File[],
+    groupLabel: string
   ) => {
     if (files.length === 0) return;
-    setter((prev) => {
-      const next = [...prev];
-      let cursor = 0;
-      for (let i = 0; i < next.length && cursor < files.length; i++) {
-        if (!next[i]) next[i] = files[cursor++];
-      }
-      for (let i = 0; i < next.length && cursor < files.length; i++) {
-        next[i] = files[cursor++];
-      }
-      return next;
-    });
+    const { accepted, skippedNames } = deduplicateIncoming(current, files, null);
+    if (skippedNames.length > 0) {
+      setDuplicateNotice(
+        `Skipped duplicate ${groupLabel} file${skippedNames.length > 1 ? 's' : ''}: ${skippedNames.join(', ')}`
+      );
+    } else if (accepted.length > 0) {
+      setDuplicateNotice(null);
+    }
+    if (accepted.length === 0) return;
+
+    const next = [...current];
+    let cursor = 0;
+    for (let i = 0; i < next.length && cursor < accepted.length; i++) {
+      if (!next[i]) next[i] = accepted[cursor++];
+    }
+    for (let i = 0; i < next.length && cursor < accepted.length; i++) {
+      next[i] = accepted[cursor++];
+    }
+    setter(next);
   };
 
   const handleMasterExport = async () => {
-    if (!hasAnalyzedData || masterSheets.length === 0) return;
+    if (!hasMasterExport) return;
     setIsExportingMaster(true);
     try {
       const bytes = await exportMultiSheetWorkbook(masterSheets);
@@ -351,11 +412,11 @@ export function App() {
     <div id="top" className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-700">
       <Header
         activeSection={activeNav}
-        hasData={hasAnalyzedData}
+        hasData={hasMasterExport}
         isExporting={isExportingMaster}
         onNavigate={handleNavigate}
         onPrimaryAction={() => {
-          if (hasAnalyzedData) {
+          if (hasMasterExport) {
             handleMasterExport();
           } else {
             uploadsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -400,9 +461,9 @@ export function App() {
               accept={FILE_ACCEPT}
               batchInputRef={batchAdInputRef}
               onAssignSlot={(idx, files) =>
-                setAdSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+                assignFilesIntoSlots(adSlots, setAdSlots, idx, files, 'Ad')
               }
-              onBatchAssign={(files) => handleBatchAssign(setAdSlots, files)}
+              onBatchAssign={(files) => handleBatchAssign(adSlots, setAdSlots, files, 'Ad')}
               onClearSlot={(idx) =>
                 setAdSlots((prev) => {
                   const next = [...prev];
@@ -422,9 +483,9 @@ export function App() {
               accept={FILE_ACCEPT}
               batchInputRef={batchSalesInputRef}
               onAssignSlot={(idx, files) =>
-                setSalesSlots((prev) => assignFilesIntoSlots(prev, idx, files))
+                assignFilesIntoSlots(salesSlots, setSalesSlots, idx, files, 'Sales')
               }
-              onBatchAssign={(files) => handleBatchAssign(setSalesSlots, files)}
+              onBatchAssign={(files) => handleBatchAssign(salesSlots, setSalesSlots, files, 'Sales')}
               onClearSlot={(idx) =>
                 setSalesSlots((prev) => {
                   const next = [...prev];
@@ -449,6 +510,20 @@ export function App() {
               setInventoryData(null);
             }}
           />
+
+          {duplicateNotice && (
+            <div className="notice-info flex items-center justify-between gap-3">
+              <span>{duplicateNotice}</span>
+              <button
+                type="button"
+                className="inline-flex items-center justify-center rounded p-1 bg-transparent border-0 text-[#0369A1] hover:bg-sky-100 cursor-pointer shrink-0"
+                onClick={() => setDuplicateNotice(null)}
+                aria-label="Dismiss duplicate file notice"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Parsing / Error States */}
@@ -637,7 +712,7 @@ export function App() {
                   Exports &amp; Workbooks
                 </h2>
                 <p className="text-xs text-slate-500 mt-1.5 mb-0 leading-relaxed selectable-text">
-                  {hasAnalyzedData
+                  {hasMasterExport
                     ? `Consolidated Master sheets: ${masterSheets.map((s) => s.sheetName).join(' · ')}`
                     : 'Download the active tab workbook containing all displayed KPIs, chart snapshots, and formatted tables.'}
                 </p>
@@ -658,7 +733,7 @@ export function App() {
                     </span>
                   </button>
                 )}
-                {hasAnalyzedData && (
+                {hasMasterExport && (
                   <button
                     type="button"
                     className="btn-primary"

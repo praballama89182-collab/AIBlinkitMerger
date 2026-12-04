@@ -5,7 +5,7 @@ import type {
   InventoryRow,
   SalesRow,
 } from '../types/analytics';
-import { getCalendarMonthsAsc, MONTH_ORDER_ASC, round2 } from './analytics';
+import { getCalendarMonthsAsc, round2 } from './analytics';
 import {
   buildKeywordCannibalizationAnalytics,
   type KeywordCannibalizationAnalytics,
@@ -122,12 +122,8 @@ export function buildGrowthMatrixAnalytics(params: {
       : salesRows.filter((r) => r.Month === selectedMonth);
 
   // 1. Organic vs Ad Revenue Decomposition & Halo Multiplier (Monthly)
-  const monthSet = new Set<string>([
-    ...getCalendarMonthsAsc(adRows),
-    ...getCalendarMonthsAsc(salesRows),
-  ]);
-  const allMonths = Array.from(monthSet).sort(
-    (a, b) => (MONTH_ORDER_ASC[a] ?? 99) - (MONTH_ORDER_ASC[b] ?? 99)
+  const allMonths = getCalendarMonthsAsc(
+    hasSalesData ? [...adRows, ...salesRows] : adRows
   );
 
   const haloMonthlyPoints: HaloMonthlyPoint[] = [];

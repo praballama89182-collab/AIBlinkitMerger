@@ -42,6 +42,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
   const [hierarchyMode, setHierarchyMode] = useState<HierarchyViewMode>('region_product');
   const [regionFilter, setRegionFilter] = useState<string>('All Regions');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [targetCoverDays, setTargetCoverDays] = useState<number>(30);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const hasInv = Boolean(inventoryData && inventoryData.rows.length > 0);
@@ -60,6 +61,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
       hierarchyMode,
       regionFilter: safeRegionFilter,
       searchQuery,
+      targetCoverDays,
     });
   }, [
     hasInv,
@@ -72,6 +74,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     hierarchyMode,
     regionFilter,
     searchQuery,
+    targetCoverDays,
   ]);
 
   const handleRichInventoryExport = useCallback(async () => {
@@ -89,7 +92,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
 
     const bytes = await exportRichSectionWorkbook({
       title: `Inventory & Stock Cover Report (${selectedMonth})`,
-      subtitle: `Region Mode: ${regionMode.toUpperCase()} · Filter: ${regionFilter}`,
+      subtitle: `Region Mode: ${regionMode.toUpperCase()} · Filter: ${regionFilter} · Reorder Target: ${targetCoverDays}d`,
       kpis: [
         {
           label: 'Sellable Stock',
@@ -168,7 +171,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
       bytes,
       `Inventory_Cover_${selectedMonth.replace(/ /g, '_')}.xlsx`
     );
-  }, [analytics, selectedMonth, regionMode, regionFilter, hasSalesData]);
+  }, [analytics, selectedMonth, regionMode, regionFilter, hasSalesData, targetCoverDays]);
 
   useEffect(() => {
     if (!onRegisterExport) return;
@@ -226,7 +229,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
     <div ref={rootRef} className="tab-panel-animate space-y-6">
       {/* Controls Bar */}
       <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="form-label">DRR &amp; DOH Calculation Basis</label>
             <select
@@ -275,6 +278,20 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
                   {reg}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="form-label">Target Cover Window</label>
+            <select
+              className="form-select"
+              value={targetCoverDays}
+              onChange={(e) => setTargetCoverDays(Number(e.target.value))}
+            >
+              <option value={15}>15 Days (Lean Replenish)</option>
+              <option value={30}>30 Days (Standard Cover)</option>
+              <option value={45}>45 Days (Safety Buffer)</option>
+              <option value={60}>60 Days (Peak Season)</option>
             </select>
           </div>
 
@@ -595,7 +612,7 @@ export const InventoryCoverTab: React.FC<InventoryCoverTabProps> = ({
             3. Product / SKU-Wise Inventory, DRR, DOH &amp; Cover Status
           </h3>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Joined cleanly per SKU &amp; MRP so products with identical names or multiple MRPs stay isolated — showing Total Sellable, Warehouse, Darkstore, Last 30 Days Sold, DRR, DOH (Days), Est. Stockout Date, and Status.
+            Joined cleanly per SKU &amp; MRP so products with identical names or multiple MRPs stay isolated — showing Net Cover (+Incoming) and Suggested Reorder Qty for a {targetCoverDays}-day cover target.
           </p>
         </div>
 

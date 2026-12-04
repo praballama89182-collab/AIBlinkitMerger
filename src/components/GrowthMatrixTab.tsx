@@ -5,7 +5,9 @@ import type {
   ParsedInventoryDataset,
   ParsedSalesDataset,
 } from '../types/analytics';
+import { getCalendarMonthsAsc } from '../utils/analytics';
 import { buildGrowthMatrixAnalytics } from '../utils/growthMatrixAnalytics';
+import { buildKeywordCannibalizationAnalytics } from '../utils/keywordCannibalization';
 import {
   captureSvgChartsInContainer,
   exportRichSectionWorkbook,
@@ -14,6 +16,11 @@ import {
 import { ChartExpandWrapper } from './ChartExpandWrapper';
 import { DataTable } from './DataTable';
 import { KeywordCannibalizationPanel } from './KeywordCannibalizationPanel';
+import {
+  formatLocalPeriodLabel,
+  getAdDateBounds,
+  LocalPeriodFilterBar,
+} from './LocalPeriodFilterBar';
 
 interface GrowthMatrixTabProps {
   adRows: AdRow[];
@@ -39,7 +46,17 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
   onRegisterExport,
 }) => {
   const [hoveredHaloIdx, setHoveredHaloIdx] = useState<number | null>(null);
+  const [kwCanMonths, setKwCanMonths] = useState<string[] | null>(null);
+  const [kwCanStartDate, setKwCanStartDate] = useState<string>('');
+  const [kwCanEndDate, setKwCanEndDate] = useState<string>('');
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const availableAdMonths = useMemo(() => getCalendarMonthsAsc(adRows), [adRows]);
+  const adDateBounds = useMemo(() => getAdDateBounds(adRows), [adRows]);
+  const kwCanPeriodLabel = useMemo(
+    () => formatLocalPeriodLabel(kwCanMonths, kwCanStartDate, kwCanEndDate, adDateBounds),
+    [kwCanMonths, kwCanStartDate, kwCanEndDate, adDateBounds]
+  );
 
   const analytics = useMemo(
     () =>
@@ -54,6 +71,19 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
     [adRows, adColumns, salesData.masterSalesDf, salesData.columns, inventoryData?.rows, selectedMonth]
   );
 
+  const localCannibalization = useMemo(
+    () =>
+      buildKeywordCannibalizationAnalytics({
+        adRows,
+        adColumns,
+        selectedMonth: 'All Months',
+        selectedMonths: kwCanMonths,
+        startDate: kwCanStartDate,
+        endDate: kwCanEndDate,
+      }),
+    [adRows, adColumns, kwCanMonths, kwCanStartDate, kwCanEndDate]
+  );
+
   const handleRichExport = useCallback(async () => {
     const snapshots = await captureSvgChartsInContainer(rootRef.current);
     const haloSnap =
@@ -63,12 +93,12 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
 
     const bytes = await exportRichSectionWorkbook({
       title: `Growth Matrix — Halo, Geo Gap & Keyword Cannibalization (${selectedMonth})`,
-      subtitle: 'Cross-dataset Revenue Halo, Regional Demand vs Stock Share, and Keyword Overlap Breakdown',
+      subtitle: `Cross-dataset Revenue Halo (${selectedMonth}), Regional Demand vs Stock Share, and Keyword Overlap Breakdown (${kwCanPeriodLabel})`,
       kpis: [
         {
-          label: 'Cannibalized Keyword Spend',
-          value: Math.round(analytics.cannibalization.cannibalizedSpend),
-          note: `${analytics.cannibalization.cannibalizedKeywordCount} overlapping keywords (${analytics.cannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)`,
+          label: `Cannibalized Keyword Spend (${kwCanPeriodLabel})`,
+          value: Math.round(localCannibalization.cannibalizedSpend),
+          note: `${localCannibalization.cannibalizedKeywordCount} overlapping keywords (${localCannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)`,
         },
         {
           label: 'Organic Sales (₹)',
@@ -111,8 +141,8 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
           : []),
       ],
       tables: {
-        Keyword_Cannibalization: analytics.cannibalization.summaryTable,
-        KW_Campaign_Breakdown: analytics.cannibalization.flatBreakdownTable,
+        Keyword_Cannibalization: localCannibalization.summaryTable,
+        KW_Campaign_Breakdown: localCannibalization.flatBreakdownTable,
         Regional_Allocation_Gap: analytics.regionalGapTable,
         Organic_vs_Ad_Halo: analytics.haloTable,
       },
@@ -120,9 +150,9 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
 
     triggerExcelDownload(
       bytes,
-      `Growth_Matrix_Cannibalization_${selectedMonth.replace(/ /g, '_')}.xlsx`
+      `Growth_Matrix_Cannibalization_${selectedMonth.replace(/[^a-zA-Z0-9_-]+/g, '_')}.xlsx`
     );
-  }, [analytics, selectedMonth]);
+  }, [analytics, localCannibalization, kwCanPeriodLabel, selectedMonth]);
 
   useEffect(() => {
     if (!onRegisterExport) return;
@@ -204,12 +234,12 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
       {/* Executive KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="kpi-card">
-          <div className="kpi-label">Cannibalized Keyword Spend</div>
+          <div className="kpi-label">Cannibalized Keyword Spend ({kwCanPeriodLabel})</div>
           <div className="kpi-value text-[#1E3A8A] tabular-nums">
-            ₹{Math.round(analytics.cannibalization.cannibalizedSpend).toLocaleString('en-US')}
+            ₹{Math.round(localCannibalization.cannibalizedSpend).toLocaleString('en-US')}
           </div>
           <div className="kpi-hint tabular-nums">
-            {analytics.cannibalization.cannibalizedKeywordCount} keywords in 2+ campaigns ({analytics.cannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)
+            {localCannibalization.cannibalizedKeywordCount} keywords in 2+ campaigns ({localCannibalization.cannibalizedSpendPct.toFixed(2)}% of KW spend)
           </div>
         </div>
 
@@ -529,8 +559,22 @@ export const GrowthMatrixTab: React.FC<GrowthMatrixTabProps> = ({
       {analytics.hasAdData && (
         <div className="pt-2 border-t border-slate-200">
           <KeywordCannibalizationPanel
-            analytics={analytics.cannibalization}
+            analytics={localCannibalization}
             selectedMonth={selectedMonth}
+            periodLabel={kwCanPeriodLabel}
+            periodFilterBar={
+              <LocalPeriodFilterBar
+                availableMonths={availableAdMonths}
+                selectedMonths={kwCanMonths}
+                onSelectedMonthsChange={setKwCanMonths}
+                dateBounds={adDateBounds}
+                startDate={kwCanStartDate}
+                endDate={kwCanEndDate}
+                onStartDateChange={setKwCanStartDate}
+                onEndDateChange={setKwCanEndDate}
+                scopeLabel="Keyword Cannibalization Month & Date Filter (does not affect Overall KPIs)"
+              />
+            }
             showKpis={false}
           />
         </div>

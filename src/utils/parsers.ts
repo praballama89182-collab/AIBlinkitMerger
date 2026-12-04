@@ -395,8 +395,17 @@ export async function parseAdFiles(files: File[]): Promise<ParsedAdDataset> {
     }
   }
 
-  const firstExistingCol = (cols: string[], candidates: string[]) =>
-    candidates.find((c) => cols.includes(c)) ?? null;
+  const firstExistingCol = (cols: string[], candidates: string[]) => {
+    for (const cand of candidates) {
+      const exact = cols.find((c) => c.trim() === cand);
+      if (exact) return exact;
+    }
+    for (const cand of candidates) {
+      const ci = cols.find((c) => c.trim().toLowerCase() === cand.toLowerCase());
+      if (ci) return ci;
+    }
+    return null;
+  };
 
   const colImp = firstExistingCol(orderedColumns, ['Impressions']);
   const colDirAtc = firstExistingCol(orderedColumns, ['Direct ATC']);
@@ -408,9 +417,12 @@ export async function parseAdFiles(files: File[]): Promise<ParsedAdDataset> {
   const colSpend = firstExistingCol(orderedColumns, ['Estimated Budget Consumed', 'Budget Consumed', 'Spend']);
   const colPos = firstExistingCol(orderedColumns, [
     'Most Viewed Position',
+    'Most Viewed Pos',
     'Viewed Position',
     'Average Position',
+    'Avg Position',
     'Position',
+    'MVP',
   ]);
   const hasAsset = orderedColumns.includes('Asset');
 
