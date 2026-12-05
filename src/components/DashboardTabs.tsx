@@ -37,6 +37,7 @@ import {
   createSkuPerformanceTable,
   createTopEntitiesBarData,
   createWeeklyComparisonTableWithSales,
+  formatMvpValue,
   getCalendarMonthsAsc,
   round2,
 } from '../utils/analytics';
@@ -506,7 +507,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     { label: 'MoM Tables', icon: BarChart3 },
     { label: 'Daily Tracker', icon: Calendar },
     { label: 'City & Region', icon: MapPin },
-    { label: 'Ad & Campaign', icon: Target },
+    { label: 'Ad Studio', icon: Target },
     { label: 'SKU & Insights', icon: ShoppingBag },
     { label: 'Inventory & Cover', icon: Package },
     { label: 'Growth Matrix', icon: Sparkles },
@@ -760,35 +761,6 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (compSubTab === 5) {
-        const safePeriod = campKwPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
-        const bytes = await exportRichSectionWorkbook({
-          title: `Campaign -> Keywords Breakdown (${campKwPeriodLabel})`,
-          kpis: [
-            {
-              label: 'Active Campaigns',
-              value: campaignKeywords.totalCampaignCount,
-              note: `${campaignKeywords.campaignsWithKeywordsCount} campaigns with ${campaignKeywords.totalKeywordLinksCount} keywords`,
-            },
-            {
-              label: 'Total Campaign Spend',
-              value: Math.round(campaignKeywords.totalCampaignSpend),
-              note: `Blended ROAS: ${campaignKeywords.blendedRoas.toFixed(2)}x`,
-            },
-            {
-              label: 'Campaign Ad Sales',
-              value: Math.round(campaignKeywords.totalCampaignAdSales),
-              note: `Avg MVP: ${campaignKeywords.overallAvgMvp !== null ? campaignKeywords.overallAvgMvp.toFixed(2) : '—'}`,
-            },
-          ],
-          tables: {
-            Campaign_Summary: campaignKeywords.summaryTable,
-            Campaign_Keywords_Breakdown: campaignKeywords.flatBreakdownTable,
-          },
-        });
-        triggerExcelDownload(bytes, `Campaign_Keywords_${safePeriod}.xlsx`);
-        return;
-      }
-      if (compSubTab === 6) {
         const safePeriod = weeklyMomPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
           title: `Weekly MoM Comparison (${weeklyMomPeriodLabel})`,
@@ -797,7 +769,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         triggerExcelDownload(bytes, `Weekly_MoM_Comparison_${safePeriod}.xlsx`);
         return;
       }
-      if (compSubTab === 7) {
+      if (compSubTab === 6) {
         const fullCampKw = buildCampaignKeywordsAnalytics({
           adRows: finalDf,
           adColumns: finalColumns,
@@ -962,6 +934,35 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         return;
       }
       if (drillSubTab === 2) {
+        const safePeriod = campKwPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const bytes = await exportRichSectionWorkbook({
+          title: `Campaign -> Keywords Breakdown (${campKwPeriodLabel})`,
+          kpis: [
+            {
+              label: 'Active Campaigns',
+              value: campaignKeywords.totalCampaignCount,
+              note: `${campaignKeywords.campaignsWithKeywordsCount} campaigns with ${campaignKeywords.totalKeywordLinksCount} keywords`,
+            },
+            {
+              label: 'Total Campaign Spend',
+              value: Math.round(campaignKeywords.totalCampaignSpend),
+              note: `Blended ROAS: ${campaignKeywords.blendedRoas.toFixed(2)}x`,
+            },
+            {
+              label: 'Campaign Ad Sales',
+              value: Math.round(campaignKeywords.totalCampaignAdSales),
+              note: `Avg MVP: ${campaignKeywords.overallAvgMvp !== null ? formatMvpValue(campaignKeywords.overallAvgMvp) : '—'}`,
+            },
+          ],
+          tables: {
+            Campaign_Summary: campaignKeywords.summaryTable,
+            Campaign_Keywords_Breakdown: campaignKeywords.flatBreakdownTable,
+          },
+        });
+        triggerExcelDownload(bytes, `Campaign_Keywords_${safePeriod}.xlsx`);
+        return;
+      }
+      if (drillSubTab === 3) {
         const safePeriod = kwCanPeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
         const bytes = await exportRichSectionWorkbook({
           title: `Keyword Cannibalization & Campaign Overlap (${kwCanPeriodLabel})`,
@@ -1141,7 +1142,6 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         'Ad Type Comparison',
         'Asset Comparison',
         'Keyword Comparison',
-        'Campaign → Keywords',
         'Weekly Comparison',
         'All MoM Tables',
       ];
@@ -1150,11 +1150,8 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
     if (mainTab === 3) return 'Daily Tracker';
     if (mainTab === 4) return 'City & Region';
     if (mainTab === 5) {
-      return drillSubTab === 0
-        ? 'Ad Type Performance'
-        : drillSubTab === 1
-          ? 'Campaign Drilldown'
-          : 'Keyword Cannibalization';
+      const names = ['Ad Types', 'Campaigns', 'Campaign → KWs', 'KW Overlap'];
+      return names[drillSubTab] || 'Ad Studio';
     }
     if (mainTab === 6) {
       const names = [
@@ -1664,7 +1661,6 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
               'Ad Type Comparison',
               'Asset Comparison',
               'Keyword Comparison',
-              'Campaign → Keywords',
               'Weekly Comparison',
               'Download All MoM',
             ].map((t, idx) => (
@@ -1944,30 +1940,6 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
           })()}
 
           {compSubTab === 5 && (
-            <div className="tab-panel-animate">
-              <CampaignKeywordsPanel
-                analytics={campaignKeywords}
-                selectedMonth="All Months"
-                periodLabel={campKwPeriodLabel}
-                periodFilterBar={
-                  <LocalPeriodFilterBar
-                    availableMonths={availableMonthsAsc}
-                    selectedMonths={campKwMonths}
-                    onSelectedMonthsChange={setCampKwMonths}
-                    dateBounds={adDateBounds}
-                    startDate={campKwStartDate}
-                    endDate={campKwEndDate}
-                    onStartDateChange={setCampKwStartDate}
-                    onEndDateChange={setCampKwEndDate}
-                    scopeLabel="Campaign → Keywords Month & Date Filter (does not affect Overall KPIs)"
-                  />
-                }
-                onExport={executeRichActiveExport}
-              />
-            </div>
-          )}
-
-          {compSubTab === 6 && (
             <div className="tab-panel-animate space-y-4">
               <h3 className="font-display text-base font-bold text-[#1E3A8A] m-0">
                 Weekly Comparison Table ({weeklyMomPeriodLabel})
@@ -2003,7 +1975,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
             </div>
           )}
 
-          {compSubTab === 7 && (
+          {compSubTab === 6 && (
             <div className="tab-panel-animate bg-[#F8FAFC] border border-slate-200 rounded-xl p-5">
               <h3 className="font-display text-base font-bold text-[#1E3A8A] mt-0 mb-1">
                 Download All MoM Tables in One Workbook
@@ -2278,15 +2250,11 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
         </div>
       )}
 
-      {/* TAB 5: AD TYPE & CAMPAIGN DRILLDOWN */}
+      {/* TAB 5: AD STUDIO */}
       {mainTab === 5 && (
         <div key={`main-5-${drillSubTab}`} className="tab-panel-animate">
           <div className="subtabs-bar">
-            {[
-              'Ad Type Performance (Manual & Recommendation)',
-              'Campaign Drilldown (Keywords & Recommendation Assets)',
-              'Keyword Cannibalization (Campaign Overlap)',
-            ].map((t, idx) => (
+            {['Ad Types', 'Campaigns', 'Campaign → KWs', 'KW Overlap'].map((t, idx) => (
               <button
                 key={t}
                 type="button"
@@ -2536,6 +2504,30 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
 
           {drillSubTab === 2 && (
             <div className="tab-panel-animate">
+              <CampaignKeywordsPanel
+                analytics={campaignKeywords}
+                selectedMonth="All Months"
+                periodLabel={campKwPeriodLabel}
+                periodFilterBar={
+                  <LocalPeriodFilterBar
+                    availableMonths={availableMonthsAsc}
+                    selectedMonths={campKwMonths}
+                    onSelectedMonthsChange={setCampKwMonths}
+                    dateBounds={adDateBounds}
+                    startDate={campKwStartDate}
+                    endDate={campKwEndDate}
+                    onStartDateChange={setCampKwStartDate}
+                    onEndDateChange={setCampKwEndDate}
+                    scopeLabel="Campaign → Keywords Month & Date Filter (does not affect Overall KPIs)"
+                  />
+                }
+                onExport={executeRichActiveExport}
+              />
+            </div>
+          )}
+
+          {drillSubTab === 3 && (
+            <div className="tab-panel-animate">
               <KeywordCannibalizationPanel
                 analytics={keywordCannibalization}
                 selectedMonth="All Months"
@@ -2550,7 +2542,7 @@ export const DashboardTabs: React.FC<DashboardTabsProps> = ({
                     endDate={kwCanEndDate}
                     onStartDateChange={setKwCanStartDate}
                     onEndDateChange={setKwCanEndDate}
-                    scopeLabel="Keyword Cannibalization Month & Date Filter (does not affect Overall KPIs)"
+                    scopeLabel="Keyword Overlap Month & Date Filter (does not affect Overall KPIs)"
                   />
                 }
                 showKpis

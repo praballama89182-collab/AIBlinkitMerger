@@ -46,6 +46,46 @@ export function round2(val: number): number {
   return Math.round((val + Number.EPSILON) * 100) / 100;
 }
 
+export function round1(val: number): number {
+  return Math.round((val + Number.EPSILON) * 10) / 10;
+}
+
+export function formatMvpValue(val: number): string {
+  const r = round1(val);
+  return Math.abs(r - Math.round(r)) < 1e-6 ? String(Math.round(r)) : r.toFixed(1);
+}
+
+export function computeMoMMvpTrend(
+  prevMvp: number | null | undefined,
+  currMvp: number | null | undefined,
+  prevMonth: string,
+  currMonth: string
+): RoasTrendMeta | null {
+  if (
+    prevMvp === null ||
+    prevMvp === undefined ||
+    currMvp === null ||
+    currMvp === undefined ||
+    !(prevMvp > 0 && currMvp > 0)
+  ) {
+    return null;
+  }
+  const prevRounded = round1(prevMvp);
+  const currRounded = round1(currMvp);
+  const delta = round1(currRounded - prevRounded);
+  if (delta === 0) return null;
+  return {
+    dir: currRounded < prevRounded ? 'up' : 'down',
+    prevRoas: prevRounded,
+    currRoas: currRounded,
+    delta,
+    prevMonth,
+    currMonth,
+    isOneDecimalMetric: true,
+    isInverseRank: true,
+  };
+}
+
 export function computeValueTrend(
   prevVal: number,
   currVal: number,
@@ -208,11 +248,12 @@ export function formatDashboardValue(value: unknown, columnName = ''): string {
     'TOTAL DOH (+INC)',
     'REGIONAL DOH',
     'HALO RATIO',
-    'AVG MVP',
-    'MOST VIEWED POSITION',
   ].includes(col);
 
   if (typeof value === 'number' && Number.isFinite(value)) {
+    if (col === 'AVG MVP' || col === 'MOST VIEWED POSITION') {
+      return value > 0 ? formatMvpValue(value) : '0';
+    }
     const rounded = round2(value);
     if (isPercentage) {
       return `${rounded.toFixed(2)}%`;
@@ -601,7 +642,7 @@ export function createMomComparisonTable(
         const cpm = agg.imp > 0 ? round2((agg.spends / agg.imp) * 1000) : 0.0;
         const roas = agg.spends > 0 ? round2(agg.sales / agg.spends) : 0.0;
         const acos = agg.sales > 0 ? round2((agg.spends / agg.sales) * 100) : 0.0;
-        const meanPos = agg.posCount > 0 ? round2(agg.posSum / agg.posCount) : 0;
+        const meanPos = agg.posCount > 0 ? round1(agg.posSum / agg.posCount) : 0;
 
         values[`${month}__Impressions`] = agg.imp;
         values[`${month}__CPM`] = cpm;
@@ -629,7 +670,7 @@ export function createMomComparisonTable(
     const posRows = mRows.filter((r) => r._most_viewed_position > 0);
     const meanPos =
       posRows.length > 0
-        ? round2(posRows.reduce((s, r) => s + r._most_viewed_position, 0) / posRows.length)
+        ? round1(posRows.reduce((s, r) => s + r._most_viewed_position, 0) / posRows.length)
         : 0;
 
     gtValues[`${month}__Impressions`] = totalImp;
@@ -659,7 +700,13 @@ export function createMomComparisonTable(
     }
 
     if (monthPrevMap.size > 0) {
-      type TrendStats = { spends: number; sales: number; orders: number };
+      type TrendStats = {
+        spends: number;
+        sales: number;
+        orders: number;
+        posSum: number;
+        posCount: number;
+      };
       const rawEntityStats = new Map<string, Map<string, TrendStats>>();
       const rawGtStats = new Map<string, TrendStats>();
 
@@ -672,16 +719,36 @@ export function createMomComparisonTable(
         const entity = String(r[entityCol]);
         if (!rawEntityStats.has(entity)) rawEntityStats.set(entity, new Map());
         const mMap = rawEntityStats.get(entity)!;
-        const eAcc = mMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        const eAcc = mMap.get(r.Month) ?? {
+          spends: 0,
+          sales: 0,
+          orders: 0,
+          posSum: 0,
+          posCount: 0,
+        };
         eAcc.spends += r._budget_consumed;
         eAcc.sales += r._sales;
         eAcc.orders += r._orders;
+        if (r._most_viewed_position > 0) {
+          eAcc.posSum += r._most_viewed_position;
+          eAcc.posCount += 1;
+        }
         mMap.set(r.Month, eAcc);
 
-        const gAcc = rawGtStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+        const gAcc = rawGtStats.get(r.Month) ?? {
+          spends: 0,
+          sales: 0,
+          orders: 0,
+          posSum: 0,
+          posCount: 0,
+        };
         gAcc.spends += r._budget_consumed;
         gAcc.sales += r._sales;
         gAcc.orders += r._orders;
+        if (r._most_viewed_position > 0) {
+          gAcc.posSum += r._most_viewed_position;
+          gAcc.posCount += 1;
+        }
         rawGtStats.set(r.Month, gAcc);
       }
 
@@ -703,6 +770,10 @@ export function createMomComparisonTable(
           if (salesT) rec[`${m}__Sales`] = salesT;
           const ordersT = computeValueTrend(prevSt.orders, currSt.orders, prevM, m, true);
           if (ordersT) rec[`${m}__Orders`] = ordersT;
+          const prevMvp = prevSt.posCount > 0 ? prevSt.posSum / prevSt.posCount : null;
+          const currMvp = currSt.posCount > 0 ? currSt.posSum / currSt.posCount : null;
+          const mvpT = computeMoMMvpTrend(prevMvp, currMvp, prevM, m);
+          if (mvpT) rec[`${m}__Most Viewed Position`] = mvpT;
         }
         if (Object.keys(rec).length > 0) {
           cellTrends[rowKey] = rec;
@@ -716,11 +787,27 @@ export function createMomComparisonTable(
           entity,
           (m) => {
             const w = eWorkingMap?.get(m);
-            return w ? { spends: w.spends, sales: w.sales, orders: w.orders } : undefined;
+            return w
+              ? {
+                  spends: w.spends,
+                  sales: w.sales,
+                  orders: w.orders,
+                  posSum: w.posSum,
+                  posCount: w.posCount,
+                }
+              : undefined;
           },
           (pm) => {
             const w = eWorkingMap?.get(pm);
-            if (w) return { spends: w.spends, sales: w.sales, orders: w.orders };
+            if (w) {
+              return {
+                spends: w.spends,
+                sales: w.sales,
+                orders: w.orders,
+                posSum: w.posSum,
+                posCount: w.posCount,
+              };
+            }
             return eRawMap?.get(pm);
           }
         );
@@ -732,14 +819,26 @@ export function createMomComparisonTable(
           const sp = Number(gtValues[`${m}__Spends`] ?? 0);
           const sa = Number(gtValues[`${m}__Sales`] ?? 0);
           const or = Number(gtValues[`${m}__Orders`] ?? 0);
-          return sp > 0 || sa > 0 ? { spends: sp, sales: sa, orders: or } : undefined;
+          const mv = Number(gtValues[`${m}__Most Viewed Position`] ?? 0);
+          return sp > 0 || sa > 0
+            ? {
+                spends: sp,
+                sales: sa,
+                orders: or,
+                posSum: mv > 0 ? mv : 0,
+                posCount: mv > 0 ? 1 : 0,
+              }
+            : undefined;
         },
         (pm) => {
           if (gtValues[`${pm}__Spends`] !== undefined) {
+            const mv = Number(gtValues[`${pm}__Most Viewed Position`] ?? 0);
             return {
               spends: Number(gtValues[`${pm}__Spends`] ?? 0),
               sales: Number(gtValues[`${pm}__Sales`] ?? 0),
               orders: Number(gtValues[`${pm}__Orders`] ?? 0),
+              posSum: mv > 0 ? mv : 0,
+              posCount: mv > 0 ? 1 : 0,
             };
           }
           return rawGtStats.get(pm);
@@ -1038,7 +1137,13 @@ export function computeAdPerfRows(
   const hasTrendPair = prevM !== null;
 
   const roasTrends: Record<string, Record<string, RoasTrendMeta>> = {};
-  type TrendAgg = { spends: number; sales: number; orders: number };
+  type TrendAgg = {
+    spends: number;
+    sales: number;
+    orders: number;
+    posSum: number;
+    posCount: number;
+  };
   const rawMonthEntityMap = new Map<string, Map<string, TrendAgg>>();
   const grandMonthStats = new Map<string, TrendAgg>();
 
@@ -1054,16 +1159,36 @@ export function computeAdPerfRows(
           : 'Unspecified';
       if (!rawMonthEntityMap.has(lbl)) rawMonthEntityMap.set(lbl, new Map());
       const eMap = rawMonthEntityMap.get(lbl)!;
-      const eAcc = eMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      const eAcc = eMap.get(r.Month) ?? {
+        spends: 0,
+        sales: 0,
+        orders: 0,
+        posSum: 0,
+        posCount: 0,
+      };
       eAcc.spends += r._budget_consumed;
       eAcc.sales += r._sales;
       eAcc.orders += r._orders;
+      if (r._most_viewed_position > 0) {
+        eAcc.posSum += r._most_viewed_position;
+        eAcc.posCount += 1;
+      }
       eMap.set(r.Month, eAcc);
 
-      const gtAcc = grandMonthStats.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      const gtAcc = grandMonthStats.get(r.Month) ?? {
+        spends: 0,
+        sales: 0,
+        orders: 0,
+        posSum: 0,
+        posCount: 0,
+      };
       gtAcc.spends += r._budget_consumed;
       gtAcc.sales += r._sales;
       gtAcc.orders += r._orders;
+      if (r._most_viewed_position > 0) {
+        gtAcc.posSum += r._most_viewed_position;
+        gtAcc.posCount += 1;
+      }
       grandMonthStats.set(r.Month, gtAcc);
     }
   }
@@ -1087,7 +1212,7 @@ export function computeAdPerfRows(
     const posSum = posRows.reduce((s, r) => s + r._most_viewed_position, 0);
     totPosSum += posSum;
     totPosCount += posRows.length;
-    const avgMvp = posRows.length > 0 ? round2(posSum / posRows.length) : '—';
+    const avgMvp = posRows.length > 0 ? round1(posSum / posRows.length) : '—';
 
     if (hasTrendPair && prevM) {
       const mStats = rawMonthEntityMap.get(lbl);
@@ -1107,6 +1232,14 @@ export function computeAdPerfRows(
           true
         );
         if (ordersT) rowTrendMap['Ad Orders'] = ordersT;
+        if (isKeywordGroup) {
+          const prevMvp =
+            prevBucket.posCount > 0 ? prevBucket.posSum / prevBucket.posCount : null;
+          const currMvp =
+            currBucket.posCount > 0 ? currBucket.posSum / currBucket.posCount : null;
+          const mvpT = computeMoMMvpTrend(prevMvp, currMvp, prevM, currM);
+          if (mvpT) rowTrendMap['Avg MVP'] = mvpT;
+        }
       }
       if (Object.keys(rowTrendMap).length > 0) {
         roasTrends[lbl] = rowTrendMap;
@@ -1154,7 +1287,7 @@ export function computeAdPerfRows(
       ACOS: `${(totSales > 0 ? round2((totSpends / totSales) * 100) : 0.0).toFixed(2)}%`,
     };
     if (isKeywordGroup) {
-      totalRow['Avg MVP'] = totPosCount > 0 ? round2(totPosSum / totPosCount) : '—';
+      totalRow['Avg MVP'] = totPosCount > 0 ? round1(totPosSum / totPosCount) : '—';
     }
     if (hasTrendPair && prevM) {
       const prevGt = grandMonthStats.get(prevM);
@@ -1167,6 +1300,12 @@ export function computeAdPerfRows(
         if (gtSalesT) gtMap['Ad Sales'] = gtSalesT;
         const gtOrdsT = computeValueTrend(prevGt.orders, currGt.orders, prevM, currM, true);
         if (gtOrdsT) gtMap['Ad Orders'] = gtOrdsT;
+        if (isKeywordGroup) {
+          const prevMvp = prevGt.posCount > 0 ? prevGt.posSum / prevGt.posCount : null;
+          const currMvp = currGt.posCount > 0 ? currGt.posSum / currGt.posCount : null;
+          const gtMvpT = computeMoMMvpTrend(prevMvp, currMvp, prevM, currM);
+          if (gtMvpT) gtMap['Avg MVP'] = gtMvpT;
+        }
       }
       if (Object.keys(gtMap).length > 0) {
         roasTrends['Grand Total'] = gtMap;
@@ -2284,7 +2423,7 @@ export function createTopEntitiesBarData(
         acos: sales > 0 ? round2((spends / sales) * 100) : 0,
         orders: Math.round(g.orders),
         impressions: Math.round(g.imp),
-        avgMvp: isKeywordEntity && g.posCount > 0 ? round2(g.posSum / g.posCount) : null,
+        avgMvp: isKeywordEntity && g.posCount > 0 ? round1(g.posSum / g.posCount) : null,
       };
     })
     .filter((x) => x.spends > 0 || x.sales > 0)
@@ -2989,7 +3128,9 @@ export function createEfficiencyDiagnosticsTables(
   const hasTrendPair = effPrevM !== null;
 
   const winnerTrends: Record<string, Record<string, RoasTrendMeta>> = {};
-  const rawEntityMonthStats = new Map<string, Map<string, { spends: number; sales: number }>>();
+  const wasteTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  type EffAgg = { spends: number; sales: number; posSum: number; posCount: number };
+  const rawEntityMonthStats = new Map<string, Map<string, EffAgg>>();
   if (hasTrendPair && effPrevM) {
     for (const r of rawSource) {
       if (r.Month !== effPrevM && r.Month !== effCurrM) continue;
@@ -2999,9 +3140,13 @@ export function createEfficiencyDiagnosticsTables(
       const key = String(raw).trim();
       if (!rawEntityMonthStats.has(key)) rawEntityMonthStats.set(key, new Map());
       const eMap = rawEntityMonthStats.get(key)!;
-      const mAcc = eMap.get(r.Month) ?? { spends: 0, sales: 0 };
+      const mAcc = eMap.get(r.Month) ?? { spends: 0, sales: 0, posSum: 0, posCount: 0 };
       mAcc.spends += r._budget_consumed;
       mAcc.sales += r._sales;
+      if (r._most_viewed_position > 0) {
+        mAcc.posSum += r._most_viewed_position;
+        mAcc.posCount += 1;
+      }
       eMap.set(r.Month, mAcc);
     }
   }
@@ -3062,7 +3207,20 @@ export function createEfficiencyDiagnosticsTables(
   for (const [entity, g] of map.entries()) {
     const spends = round2(g.spends);
     const sales = round2(g.sales);
-    const avgMvp = g.posCount > 0 ? round2(g.posSum / g.posCount) : '—';
+    const avgMvp = g.posCount > 0 ? round1(g.posSum / g.posCount) : '—';
+    const eStats = hasTrendPair && effPrevM ? rawEntityMonthStats.get(entity) : undefined;
+    const prevSt = eStats?.get(effPrevM ?? '');
+    const currSt = eStats?.get(effCurrM);
+    const mvpT =
+      includeMvp && hasTrendPair && effPrevM && prevSt && currSt
+        ? computeMoMMvpTrend(
+            prevSt.posCount > 0 ? prevSt.posSum / prevSt.posCount : null,
+            currSt.posCount > 0 ? currSt.posSum / currSt.posCount : null,
+            effPrevM,
+            effCurrM
+          )
+        : null;
+
     if (spends > 0 && sales === 0) {
       totalWastedSpend += spends;
       wastePosSum += g.posSum;
@@ -3077,6 +3235,7 @@ export function createEfficiencyDiagnosticsTables(
         'Ad Sales': 0,
       };
       if (includeMvp) wRow['Avg MVP'] = avgMvp;
+      if (mvpT) wasteTrends[entity] = { 'Avg MVP': mvpT };
       wasteRows.push(wRow);
     } else if (spends > 0 && sales > 0) {
       const roas = round2(sales / spends);
@@ -3093,15 +3252,12 @@ export function createEfficiencyDiagnosticsTables(
       };
       if (includeMvp) winRow['Avg MVP'] = avgMvp;
       if (hasTrendPair && effPrevM) {
-        const eStats = rawEntityMonthStats.get(entity);
-        const trend = computeMoMRoasTrendForPair(
-          eStats?.get(effPrevM),
-          eStats?.get(effCurrM),
-          effPrevM,
-          effCurrM
-        );
-        if (trend) {
-          winnerTrends[entity] = { 'Ad ROAS': trend };
+        const trend = computeMoMRoasTrendForPair(prevSt, currSt, effPrevM, effCurrM);
+        const rowT: Record<string, RoasTrendMeta> = {};
+        if (trend) rowT['Ad ROAS'] = trend;
+        if (mvpT) rowT['Avg MVP'] = mvpT;
+        if (Object.keys(rowT).length > 0) {
+          winnerTrends[entity] = rowT;
         }
       }
       winnerRows.push(winRow);
@@ -3127,7 +3283,7 @@ export function createEfficiencyDiagnosticsTables(
       'Ad Sales': 0,
     };
     if (includeMvp) {
-      gtRow['Avg MVP'] = wastePosCount > 0 ? round2(wastePosSum / wastePosCount) : '—';
+      gtRow['Avg MVP'] = wastePosCount > 0 ? round1(wastePosSum / wastePosCount) : '—';
     }
     wasteRows.push(gtRow);
   }
@@ -3146,6 +3302,7 @@ export function createEfficiencyDiagnosticsTables(
         'Ad Sales',
       ],
       rows: wasteRows,
+      ...(Object.keys(wasteTrends).length > 0 ? { roasTrends: wasteTrends } : {}),
     },
     winnersTable: {
       kind: 'flat',

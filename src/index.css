@@ -527,11 +527,21 @@ tbody td.data-sticky-col-2 {
   background: #0369a1;
 }
 
+.metric-cell-aligned {
+  display: inline-grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 12px;
+  align-items: center;
+  justify-items: end;
+  column-gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
 .data-td-selected {
-  background: #dbeafe !important;
+  background: rgba(224, 242, 254, 0.45) !important;
   color: #0f172a !important;
-  outline: 1.5px solid #1d4ed8;
-  outline-offset: -1.5px;
+  outline: 1px solid rgba(59, 130, 246, 0.35);
+  outline-offset: -1px;
 }
 
 .data-row-total td {
@@ -555,9 +565,9 @@ tbody td.data-sticky-col-2 {
 .data-row-total td.data-td-selected,
 .data-row-region td.data-td-selected,
 .data-row-city td.data-td-selected {
-  background: #bfdbfe !important;
-  outline: 1.5px solid #1e3a8a;
-  outline-offset: -1.5px;
+  background: rgba(191, 219, 254, 0.72) !important;
+  outline: 1px solid rgba(37, 99, 235, 0.4);
+  outline-offset: -1px;
 }
 
 /* Notices */

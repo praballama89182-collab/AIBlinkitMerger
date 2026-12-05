@@ -1,9 +1,11 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
 import {
+  computeMoMMvpTrend,
   computeMoMRoasTrendForPair,
   computeValueTrend,
   getCalendarMonthsAsc,
   getPriorRawMonth,
+  round1,
   round2,
 } from './analytics';
 import { formatDateYmd } from './parsers';
@@ -19,6 +21,7 @@ export interface KeywordCampaignChild {
   roasTrend: RoasTrendMeta | null;
   salesTrend?: RoasTrendMeta | null;
   ordersTrend?: RoasTrendMeta | null;
+  mvpTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -41,6 +44,7 @@ export interface KeywordCannibalizationEntry {
   roasTrend: RoasTrendMeta | null;
   salesTrend?: RoasTrendMeta | null;
   ordersTrend?: RoasTrendMeta | null;
+  mvpTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -59,6 +63,7 @@ export interface KeywordCannibalizationAnalytics {
   cannibalizedSpendPct: number;
   cannibalizedAdSales: number;
   cannibalizedRoas: number;
+  overallAvgMvp: number | null;
   topOverlapEntry: KeywordCannibalizationEntry | null;
   summaryTable: FlatTable;
   flatBreakdownTable: FlatTable;
@@ -144,6 +149,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
       cannibalizedSpendPct: 0,
       cannibalizedAdSales: 0,
       cannibalizedRoas: 0,
+      overallAvgMvp: null,
       topOverlapEntry: null,
       summaryTable: { kind: 'flat', columns: [], rows: [] },
       flatBreakdownTable: { kind: 'flat', columns: [], rows: [] },
@@ -230,7 +236,6 @@ export function buildKeywordCannibalizationAnalytics(params: {
       totMvpCount += 1;
     }
 
-    // Track display casing weighted by spend (plus 0.01 so zero-spend rows still pick a label)
     kb.displayCounts.set(rawKw, (kb.displayCounts.get(rawKw) ?? 0) + r._budget_consumed + 0.01);
 
     if (!kb.campaigns.has(campName)) {
@@ -256,7 +261,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
     }
   }
 
-  type PairAgg = { spends: number; sales: number; orders: number };
+  type PairAgg = {
+    spends: number;
+    sales: number;
+    orders: number;
+    mvpSum: number;
+    mvpCount: number;
+  };
   const kwMonthStats = new Map<string, Map<string, PairAgg>>();
   const kwCampMonthStats = new Map<string, Map<string, PairAgg>>();
 
@@ -271,19 +282,39 @@ export function buildKeywordCannibalizationAnalytics(params: {
 
       if (!kwMonthStats.has(kwKey)) kwMonthStats.set(kwKey, new Map());
       const kMap = kwMonthStats.get(kwKey)!;
-      const kAcc = kMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      const kAcc = kMap.get(r.Month) ?? {
+        spends: 0,
+        sales: 0,
+        orders: 0,
+        mvpSum: 0,
+        mvpCount: 0,
+      };
       kAcc.spends += r._budget_consumed;
       kAcc.sales += r._sales;
       kAcc.orders += r._orders;
+      if (r._most_viewed_position > 0) {
+        kAcc.mvpSum += r._most_viewed_position;
+        kAcc.mvpCount += 1;
+      }
       kMap.set(r.Month, kAcc);
 
       const compositeKey = `${kwKey}|||${campName}`;
       if (!kwCampMonthStats.has(compositeKey)) kwCampMonthStats.set(compositeKey, new Map());
       const cMap = kwCampMonthStats.get(compositeKey)!;
-      const cAcc = cMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      const cAcc = cMap.get(r.Month) ?? {
+        spends: 0,
+        sales: 0,
+        orders: 0,
+        mvpSum: 0,
+        mvpCount: 0,
+      };
       cAcc.spends += r._budget_consumed;
       cAcc.sales += r._sales;
       cAcc.orders += r._orders;
+      if (r._most_viewed_position > 0) {
+        cAcc.mvpSum += r._most_viewed_position;
+        cAcc.mvpCount += 1;
+      }
       cMap.set(r.Month, cAcc);
     }
   }
@@ -308,7 +339,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
     const totCpm = totImp > 0 ? round2((totSpends / totImp) * 1000) : 0;
     const totRoas = totSpends > 0 ? round2(totSales / totSpends) : 0;
     const totAcos = totSales > 0 ? round2((totSpends / totSales) * 100) : 0;
-    const totAvgMvp = kb.mvpCount > 0 ? round2(kb.mvpSum / kb.mvpCount) : null;
+    const totAvgMvp = kb.mvpCount > 0 ? round1(kb.mvpSum / kb.mvpCount) : null;
 
     const rawChildren = Array.from(kb.campaigns.entries())
       .map(([campaign, c]) => {
@@ -320,7 +351,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
         const cCpm = cImp > 0 ? round2((cSpends / cImp) * 1000) : 0;
         const cRoas = cSpends > 0 ? round2(cSales / cSpends) : 0;
         const cAcos = cSales > 0 ? round2((cSpends / cSales) * 100) : 0;
-        const cAvgMvp = c.mvpCount > 0 ? round2(c.mvpSum / c.mvpCount) : null;
+        const cAvgMvp = c.mvpCount > 0 ? round1(c.mvpSum / c.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((cSpends / totSpends) * 100) : 0;
 
         const cMonthMap = hasTrendPair ? kwCampMonthStats.get(`${key}|||${campaign}`) : undefined;
@@ -346,6 +377,15 @@ export function buildKeywordCannibalizationAnalytics(params: {
           ordersTrend:
             hasTrendPair && prevM && prevCb && currCb
               ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
+              : null,
+          mvpTrend:
+            hasTrendPair && prevM && prevCb && currCb
+              ? computeMoMMvpTrend(
+                  prevCb.mvpCount > 0 ? prevCb.mvpSum / prevCb.mvpCount : null,
+                  currCb.mvpCount > 0 ? currCb.mvpSum / currCb.mvpCount : null,
+                  prevM,
+                  currM
+                )
               : null,
           adOrders: cOrds,
           acos: cAcos,
@@ -412,6 +452,15 @@ export function buildKeywordCannibalizationAnalytics(params: {
         hasTrendPair && prevM && prevKb && currKb
           ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
           : null,
+      mvpTrend:
+        hasTrendPair && prevM && prevKb && currKb
+          ? computeMoMMvpTrend(
+              prevKb.mvpCount > 0 ? prevKb.mvpSum / prevKb.mvpCount : null,
+              currKb.mvpCount > 0 ? currKb.mvpSum / currKb.mvpCount : null,
+              prevM,
+              currM
+            )
+          : null,
       adOrders: totOrds,
       acos: totAcos,
       avgMvp: totAvgMvp,
@@ -434,6 +483,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
   const cannibalizedAdSales = round2(cannibalizedEntries.reduce((s, e) => s + e.adSales, 0));
   const cannibalizedRoas =
     cannibalizedSpend > 0 ? round2(cannibalizedAdSales / cannibalizedSpend) : 0;
+  const overallAvgMvp = totMvpCount > 0 ? round1(totMvpSum / totMvpCount) : null;
   const topOverlapEntry = cannibalizedEntries[0] ?? null;
 
   const summaryRows: DataRow[] = entries.map((e) => ({
@@ -442,13 +492,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
     'OVERLAP STATUS': e.overlapStatus,
     IMPRESSIONS: e.impressions,
     SPENDS: e.spends,
-    CPM: e.cpm,
-    ATC: e.atc,
-    'AD ORDERS': e.adOrders,
     'AD SALES': e.adSales,
     'AD ROAS': e.adRoas,
-    ACOS: e.acos,
+    CPM: e.cpm,
     'AVG MVP': e.avgMvp ?? '—',
+    ATC: e.atc,
+    'AD ORDERS': e.adOrders,
+    ACOS: e.acos,
   }));
 
   if (summaryRows.length > 0) {
@@ -462,13 +512,13 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'OVERLAP STATUS': `${cannibalizedEntries.length} Cannibalized`,
       IMPRESSIONS: totImp,
       SPENDS: totalKeywordSpend,
-      CPM: totImp > 0 ? round2((totalKeywordSpend / totImp) * 1000) : 0,
-      ATC: totAtc,
-      'AD ORDERS': totOrds,
       'AD SALES': totSales,
       'AD ROAS': totalKeywordSpend > 0 ? round2(totSales / totalKeywordSpend) : 0,
+      CPM: totImp > 0 ? round2((totalKeywordSpend / totImp) * 1000) : 0,
+      'AVG MVP': overallAvgMvp ?? '—',
+      ATC: totAtc,
+      'AD ORDERS': totOrds,
       ACOS: totSales > 0 ? round2((totalKeywordSpend / totSales) * 100) : 0,
-      'AVG MVP': totMvpCount > 0 ? round2(totMvpSum / totMvpCount) : '—',
     });
   }
 
@@ -480,12 +530,12 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'OVERLAP STATUS',
       'IMPRESSIONS',
       'SPENDS',
-      'AVG MVP',
-      'CPM',
-      'ATC',
-      'AD ORDERS',
       'AD SALES',
       'AD ROAS',
+      'CPM',
+      'AVG MVP',
+      'ATC',
+      'AD ORDERS',
       'ACOS',
     ],
     rows: summaryRows,
@@ -502,12 +552,12 @@ export function buildKeywordCannibalizationAnalytics(params: {
         'RECOMMENDED ACTION': c.recommendedAction,
         IMPRESSIONS: c.impressions,
         SPENDS: c.spends,
-        'AVG MVP': c.avgMvp ?? '—',
-        CPM: c.cpm,
-        ATC: c.atc,
-        'AD ORDERS': c.adOrders,
         'AD SALES': c.adSales,
         'AD ROAS': c.adRoas,
+        CPM: c.cpm,
+        'AVG MVP': c.avgMvp ?? '—',
+        ATC: c.atc,
+        'AD ORDERS': c.adOrders,
         ACOS: c.acos,
       });
     }
@@ -523,12 +573,12 @@ export function buildKeywordCannibalizationAnalytics(params: {
       'RECOMMENDED ACTION',
       'IMPRESSIONS',
       'SPENDS',
-      'AVG MVP',
-      'CPM',
-      'ATC',
-      'AD ORDERS',
       'AD SALES',
       'AD ROAS',
+      'CPM',
+      'AVG MVP',
+      'ATC',
+      'AD ORDERS',
       'ACOS',
     ],
     rows: flatRows,
@@ -546,6 +596,7 @@ export function buildKeywordCannibalizationAnalytics(params: {
     cannibalizedSpendPct,
     cannibalizedAdSales,
     cannibalizedRoas,
+    overallAvgMvp,
     topOverlapEntry,
     summaryTable,
     flatBreakdownTable,

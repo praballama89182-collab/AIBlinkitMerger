@@ -1,9 +1,11 @@
 import type { AdRow, DataRow, FlatTable, RoasTrendMeta } from '../types/analytics';
 import {
+  computeMoMMvpTrend,
   computeMoMRoasTrendForPair,
   computeValueTrend,
   getCalendarMonthsAsc,
   getPriorRawMonth,
+  round1,
   round2,
 } from './analytics';
 import { isInvalidKeywordValue } from './keywordCannibalization';
@@ -22,6 +24,7 @@ export interface CampaignKeywordChild {
   roasTrend: RoasTrendMeta | null;
   salesTrend?: RoasTrendMeta | null;
   ordersTrend?: RoasTrendMeta | null;
+  mvpTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -42,6 +45,7 @@ export interface CampaignKeywordsEntry {
   roasTrend: RoasTrendMeta | null;
   salesTrend?: RoasTrendMeta | null;
   ordersTrend?: RoasTrendMeta | null;
+  mvpTrend?: RoasTrendMeta | null;
   adOrders: number;
   acos: number;
   avgMvp: number | null;
@@ -257,7 +261,13 @@ export function buildCampaignKeywordsAnalytics(params: {
     }
   }
 
-  type PairAgg = { spends: number; sales: number; orders: number };
+  type PairAgg = {
+    spends: number;
+    sales: number;
+    orders: number;
+    mvpSum: number;
+    mvpCount: number;
+  };
   const campMonthStats = new Map<string, Map<string, PairAgg>>();
   const kwMonthStats = new Map<string, Map<string, PairAgg>>();
 
@@ -270,10 +280,20 @@ export function buildCampaignKeywordsAnalytics(params: {
 
       if (!campMonthStats.has(campKey)) campMonthStats.set(campKey, new Map());
       const cMap = campMonthStats.get(campKey)!;
-      const cAcc = cMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+      const cAcc = cMap.get(r.Month) ?? {
+        spends: 0,
+        sales: 0,
+        orders: 0,
+        mvpSum: 0,
+        mvpCount: 0,
+      };
       cAcc.spends += r._budget_consumed;
       cAcc.sales += r._sales;
       cAcc.orders += r._orders;
+      if (r._most_viewed_position > 0) {
+        cAcc.mvpSum += r._most_viewed_position;
+        cAcc.mvpCount += 1;
+      }
       cMap.set(r.Month, cAcc);
 
       if (kwCol) {
@@ -283,10 +303,20 @@ export function buildCampaignKeywordsAnalytics(params: {
           const compositeKey = `${campKey}|||${kwKey}`;
           if (!kwMonthStats.has(compositeKey)) kwMonthStats.set(compositeKey, new Map());
           const kMap = kwMonthStats.get(compositeKey)!;
-          const kAcc = kMap.get(r.Month) ?? { spends: 0, sales: 0, orders: 0 };
+          const kAcc = kMap.get(r.Month) ?? {
+            spends: 0,
+            sales: 0,
+            orders: 0,
+            mvpSum: 0,
+            mvpCount: 0,
+          };
           kAcc.spends += r._budget_consumed;
           kAcc.sales += r._sales;
           kAcc.orders += r._orders;
+          if (r._most_viewed_position > 0) {
+            kAcc.mvpSum += r._most_viewed_position;
+            kAcc.mvpCount += 1;
+          }
           kMap.set(r.Month, kAcc);
         }
       }
@@ -317,7 +347,7 @@ export function buildCampaignKeywordsAnalytics(params: {
     const totCpm = totImp > 0 ? round2((totSpends / totImp) * 1000) : 0;
     const totRoas = totSpends > 0 ? round2(totSales / totSpends) : 0;
     const totAcos = totSales > 0 ? round2((totSpends / totSales) * 100) : 0;
-    const totAvgMvp = cb.mvpCount > 0 ? round2(cb.mvpSum / cb.mvpCount) : null;
+    const totAvgMvp = cb.mvpCount > 0 ? round1(cb.mvpSum / cb.mvpCount) : null;
 
     const keywords: CampaignKeywordChild[] = Array.from(cb.keywords.entries())
       .map(([kwKey, kb]) => {
@@ -329,7 +359,7 @@ export function buildCampaignKeywordsAnalytics(params: {
         const kCpm = kImp > 0 ? round2((kSpends / kImp) * 1000) : 0;
         const kRoas = kSpends > 0 ? round2(kSales / kSpends) : 0;
         const kAcos = kSales > 0 ? round2((kSpends / kSales) * 100) : 0;
-        const kAvgMvp = kb.mvpCount > 0 ? round2(kb.mvpSum / kb.mvpCount) : null;
+        const kAvgMvp = kb.mvpCount > 0 ? round1(kb.mvpSum / kb.mvpCount) : null;
         const spendSharePct = totSpends > 0 ? round2((kSpends / totSpends) * 100) : 0;
 
         const kMonthMap = hasTrendPair ? kwMonthStats.get(`${key}|||${kwKey}`) : undefined;
@@ -357,6 +387,15 @@ export function buildCampaignKeywordsAnalytics(params: {
           ordersTrend:
             hasTrendPair && prevM && prevKb && currKb
               ? computeValueTrend(prevKb.orders, currKb.orders, prevM, currM, true)
+              : null,
+          mvpTrend:
+            hasTrendPair && prevM && prevKb && currKb
+              ? computeMoMMvpTrend(
+                  prevKb.mvpCount > 0 ? prevKb.mvpSum / prevKb.mvpCount : null,
+                  currKb.mvpCount > 0 ? currKb.mvpSum / currKb.mvpCount : null,
+                  prevM,
+                  currM
+                )
               : null,
           adOrders: kOrds,
           acos: kAcos,
@@ -393,6 +432,15 @@ export function buildCampaignKeywordsAnalytics(params: {
         hasTrendPair && prevM && prevCb && currCb
           ? computeValueTrend(prevCb.orders, currCb.orders, prevM, currM, true)
           : null,
+      mvpTrend:
+        hasTrendPair && prevM && prevCb && currCb
+          ? computeMoMMvpTrend(
+              prevCb.mvpCount > 0 ? prevCb.mvpSum / prevCb.mvpCount : null,
+              currCb.mvpCount > 0 ? currCb.mvpSum / currCb.mvpCount : null,
+              prevM,
+              currM
+            )
+          : null,
       adOrders: totOrds,
       acos: totAcos,
       avgMvp: totAvgMvp,
@@ -411,7 +459,7 @@ export function buildCampaignKeywordsAnalytics(params: {
   const totalCampaignAdSales = round2(entries.reduce((s, e) => s + e.adSales, 0));
   const blendedRoas =
     totalCampaignSpend > 0 ? round2(totalCampaignAdSales / totalCampaignSpend) : 0;
-  const overallAvgMvp = totMvpCount > 0 ? round2(totMvpSum / totMvpCount) : null;
+  const overallAvgMvp = totMvpCount > 0 ? round1(totMvpSum / totMvpCount) : null;
   const topCampaignEntry = entries[0] ?? null;
 
   const summaryRows: DataRow[] = entries.map((e) => ({
@@ -419,13 +467,13 @@ export function buildCampaignKeywordsAnalytics(params: {
     KEYWORDS: e.keywordCount,
     IMPRESSIONS: e.impressions,
     SPENDS: e.spends,
-    CPM: e.cpm,
-    ATC: e.atc,
-    'AD ORDERS': e.adOrders,
     'AD SALES': e.adSales,
     'AD ROAS': e.adRoas,
-    ACOS: e.acos,
+    CPM: e.cpm,
     'AVG MVP': e.avgMvp ?? '—',
+    ATC: e.atc,
+    'AD ORDERS': e.adOrders,
+    ACOS: e.acos,
   }));
 
   if (summaryRows.length > 0) {
@@ -437,16 +485,16 @@ export function buildCampaignKeywordsAnalytics(params: {
       KEYWORDS: totalKeywordLinksCount,
       IMPRESSIONS: totImp,
       SPENDS: totalCampaignSpend,
-      CPM: totImp > 0 ? round2((totalCampaignSpend / totImp) * 1000) : 0,
-      ATC: totAtc,
-      'AD ORDERS': totOrds,
       'AD SALES': totalCampaignAdSales,
       'AD ROAS': blendedRoas,
+      CPM: totImp > 0 ? round2((totalCampaignSpend / totImp) * 1000) : 0,
+      'AVG MVP': overallAvgMvp ?? '—',
+      ATC: totAtc,
+      'AD ORDERS': totOrds,
       ACOS:
         totalCampaignAdSales > 0
           ? round2((totalCampaignSpend / totalCampaignAdSales) * 100)
           : 0,
-      'AVG MVP': overallAvgMvp ?? '—',
     });
   }
 
@@ -457,12 +505,12 @@ export function buildCampaignKeywordsAnalytics(params: {
       'KEYWORDS',
       'IMPRESSIONS',
       'SPENDS',
-      'AVG MVP',
-      'CPM',
-      'ATC',
-      'AD ORDERS',
       'AD SALES',
       'AD ROAS',
+      'CPM',
+      'AVG MVP',
+      'ATC',
+      'AD ORDERS',
       'ACOS',
     ],
     rows: summaryRows,
@@ -479,12 +527,12 @@ export function buildCampaignKeywordsAnalytics(params: {
         'SPEND SHARE %': kw.spendSharePct,
         IMPRESSIONS: kw.impressions,
         SPENDS: kw.spends,
-        'AVG MVP': kw.avgMvp ?? '—',
-        CPM: kw.cpm,
-        ATC: kw.atc,
-        'AD ORDERS': kw.adOrders,
         'AD SALES': kw.adSales,
         'AD ROAS': kw.adRoas,
+        CPM: kw.cpm,
+        'AVG MVP': kw.avgMvp ?? '—',
+        ATC: kw.atc,
+        'AD ORDERS': kw.adOrders,
         ACOS: kw.acos,
       });
     }
@@ -500,12 +548,12 @@ export function buildCampaignKeywordsAnalytics(params: {
       'SPEND SHARE %',
       'IMPRESSIONS',
       'SPENDS',
-      'AVG MVP',
-      'CPM',
-      'ATC',
-      'AD ORDERS',
       'AD SALES',
       'AD ROAS',
+      'CPM',
+      'AVG MVP',
+      'ATC',
+      'AD ORDERS',
       'ACOS',
     ],
     rows: flatRows,

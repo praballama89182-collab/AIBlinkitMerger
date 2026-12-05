@@ -715,7 +715,14 @@ export const RankedHorizontalBarChart: React.FC<RankedHorizontalBarChartProps> =
                     fontWeight="600"
                   >
                     ₹{Math.round(item.spends).toLocaleString('en-US')}
-                    {item.avgMvp !== null ? ` (MVP ${item.avgMvp.toFixed(2)})` : ''} · ₹
+                    {item.avgMvp !== null
+                      ? ` (MVP ${
+                          Math.abs(Math.round((item.avgMvp + Number.EPSILON) * 10) / 10 - Math.round(item.avgMvp)) < 1e-6
+                            ? Math.round(item.avgMvp)
+                            : (Math.round((item.avgMvp + Number.EPSILON) * 10) / 10).toFixed(1)
+                        })`
+                      : ''}{' '}
+                    · ₹
                     {Math.round(item.sales).toLocaleString('en-US')} ({item.roas.toFixed(2)}x)
                   </text>
                 </g>

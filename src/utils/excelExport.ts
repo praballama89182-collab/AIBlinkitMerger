@@ -47,9 +47,9 @@ const DECIMAL_COLS = new Set([
   'TOTAL DOH (+INC)',
   'NET COVER (+INC)',
   'HALO RATIO',
-  'AVG MVP',
-  'MOST VIEWED POSITION',
 ]);
+
+const MVP_COLS = new Set(['AVG MVP', 'MOST VIEWED POSITION']);
 
 const PCT_COLS = new Set([
   'ACOS',
@@ -121,6 +121,12 @@ function writeCellValue(
   }
 
   if (typeof val === 'number' && Number.isFinite(val)) {
+    if (MVP_COLS.has(colU)) {
+      const mvpRounded = Math.round((val + Number.EPSILON) * 10) / 10;
+      cell.value = mvpRounded;
+      cell.numFmt = Math.abs(mvpRounded - Math.round(mvpRounded)) < 1e-6 ? '#,##0' : '#,##0.0';
+      return;
+    }
     const rounded = Math.round((val + Number.EPSILON) * 100) / 100;
     if (PCT_COLS.has(colU)) {
       cell.value = rounded / 100.0;

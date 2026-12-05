@@ -17,6 +17,7 @@ import type {
   CampaignKeywordsAnalytics,
   CampaignKeywordsEntry,
 } from '../utils/campaignKeywordsAnalytics';
+import { formatMvpValue } from '../utils/analytics';
 import {
   buildExcelHtmlTable,
   buildExcelTsv,
@@ -33,13 +34,13 @@ type SortKey =
   | 'keywordCount'
   | 'impressions'
   | 'spends'
-  | 'cpm'
-  | 'atc'
-  | 'adOrders'
   | 'adSales'
   | 'adRoas'
-  | 'acos'
-  | 'avgMvp';
+  | 'cpm'
+  | 'avgMvp'
+  | 'atc'
+  | 'adOrders'
+  | 'acos';
 
 interface CampaignKeywordsPanelProps {
   analytics: CampaignKeywordsAnalytics;
@@ -49,18 +50,18 @@ interface CampaignKeywordsPanelProps {
   onExport?: () => Promise<void>;
 }
 
-const COLUMNS: Array<{ key: SortKey; label: string }> = [
+const COLUMNS: Array<{ key: SortKey; label: string; isNum?: boolean }> = [
   { key: 'campaign', label: 'CAMPAIGN / KEYWORD' },
-  { key: 'keywordCount', label: 'KEYWORDS / SHARE' },
-  { key: 'impressions', label: 'IMPRESSIONS' },
-  { key: 'spends', label: 'SPENDS (₹)' },
-  { key: 'avgMvp', label: 'AVG MVP' },
-  { key: 'cpm', label: 'CPM (₹)' },
-  { key: 'atc', label: 'ATC' },
-  { key: 'adOrders', label: 'AD ORDERS' },
-  { key: 'adSales', label: 'AD SALES (₹)' },
-  { key: 'adRoas', label: 'AD ROAS' },
-  { key: 'acos', label: 'ACOS' },
+  { key: 'keywordCount', label: 'KWs · SHARE' },
+  { key: 'impressions', label: 'IMPRESSIONS', isNum: true },
+  { key: 'spends', label: 'SPENDS (₹)', isNum: true },
+  { key: 'adSales', label: 'AD SALES (₹)', isNum: true },
+  { key: 'adRoas', label: 'AD ROAS', isNum: true },
+  { key: 'cpm', label: 'CPM (₹)', isNum: true },
+  { key: 'avgMvp', label: 'AVG MVP', isNum: true },
+  { key: 'atc', label: 'ATC', isNum: true },
+  { key: 'adOrders', label: 'AD ORDERS', isNum: true },
+  { key: 'acos', label: 'ACOS', isNum: true },
 ];
 
 interface RenderedRow {
@@ -91,11 +92,13 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
     dir: 'desc',
   });
 
-  // Excel-style multi-cell selection & copy state
+  // Excel-style cell selection & copy state
   const [selectedCells, setSelectedCells] = useState<Set<string>>(new Set());
   const [anchorCell, setAnchorCell] = useState<{ r: number; c: number } | null>(null);
   const [copiedMode, setCopiedMode] = useState<'none' | 'selection' | 'table'>('none');
-  const isDraggingRef = useRef(false);
+  const dragRef = useRef<{ active: boolean; startR: number; startC: number; moved: boolean } | null>(
+    null
+  );
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -107,11 +110,26 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
 
   useEffect(() => {
     const onUp = () => {
-      isDraggingRef.current = false;
+      if (dragRef.current) {
+        dragRef.current.active = false;
+      }
     };
     window.addEventListener('mouseup', onUp);
     return () => window.removeEventListener('mouseup', onUp);
   }, []);
+
+  // Click anywhere outside the table immediately deselects selected cells
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setSelectedCells(new Set());
+        setAnchorCell(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [selectedCells.size]);
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -227,23 +245,32 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
         case 'campaign':
           return stripUiSigns(e.campaign);
         case 'keywordCount':
-          return `${e.keywordCount} ${e.keywordCount === 1 ? 'Keyword' : 'Keywords'}`;
+          return `${e.keywordCount} ${e.keywordCount === 1 ? 'KW' : 'KWs'}`;
         case 'impressions':
           return e.impressions.toLocaleString('en-US');
         case 'spends':
-          return e.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 'avgMvp':
-          return e.avgMvp !== null ? e.avgMvp.toFixed(2) : '—';
+          return e.spends.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'adSales':
+          return e.adSales.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'adRoas':
+          return e.adRoas.toFixed(2);
         case 'cpm':
-          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return e.cpm.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'avgMvp':
+          return e.avgMvp !== null ? formatMvpValue(e.avgMvp) : '—';
         case 'atc':
           return e.atc.toLocaleString('en-US');
         case 'adOrders':
           return e.adOrders.toLocaleString('en-US');
-        case 'adSales':
-          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 'adRoas':
-          return e.adRoas.toFixed(2);
         case 'acos':
           return `${e.acos.toFixed(2)}%`;
         default:
@@ -255,23 +282,32 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
       case 'campaign':
         return stripUiSigns(k.keyword);
       case 'keywordCount':
-        return `${k.spendSharePct.toFixed(2)}% Spend Share · ${k.matchType}`;
+        return `${k.spendSharePct.toFixed(2)}% · ${k.matchType}`;
       case 'impressions':
         return k.impressions.toLocaleString('en-US');
       case 'spends':
-        return k.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 'avgMvp':
-        return k.avgMvp !== null ? k.avgMvp.toFixed(2) : '—';
+        return k.spends.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'adSales':
+        return k.adSales.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'adRoas':
+        return k.adRoas.toFixed(2);
       case 'cpm':
-        return k.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return k.cpm.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'avgMvp':
+        return k.avgMvp !== null ? formatMvpValue(k.avgMvp) : '—';
       case 'atc':
         return k.atc.toLocaleString('en-US');
       case 'adOrders':
         return k.adOrders.toLocaleString('en-US');
-      case 'adSales':
-        return k.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 'adRoas':
-        return k.adRoas.toFixed(2);
       case 'acos':
         return `${k.acos.toFixed(2)}%`;
       default:
@@ -343,31 +379,24 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
     return ok;
   }, [selectedCells, buildGridCell, flashCopied, handleCopyFullTable]);
 
+  // Escape deselects without blocking native Ctrl+C -> copy event pipeline
   useEffect(() => {
     const onDocKeyDown = (e: KeyboardEvent) => {
       if (selectedCells.size === 0) return;
       const activeTag = document.activeElement?.tagName ?? '';
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
-
       if (e.key === 'Escape') {
         setSelectedCells(new Set());
         setAnchorCell(null);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-        const nativeText = window.getSelection()?.toString() ?? '';
-        if (selectedCells.size === 1 && nativeText.length > 0) return;
-        e.preventDefault();
-        void handleCopySelection();
       }
     };
     document.addEventListener('keydown', onDocKeyDown);
     return () => document.removeEventListener('keydown', onDocKeyDown);
-  }, [selectedCells, handleCopySelection]);
+  }, [selectedCells.size]);
 
-  const handleNativeCopy = useCallback(
-    (e: React.ClipboardEvent<HTMLDivElement>) => {
+  const applyClipboardGridData = useCallback(
+    (clipboardData: DataTransfer | null): boolean => {
+      if (!clipboardData) return false;
       const nativeSel = window.getSelection();
       const nativeText = nativeSel?.toString() ?? '';
 
@@ -389,11 +418,10 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
           colsSorted.map((c) => (selectedCells.has(`${r}:${c}`) ? buildGridCell(r, c) : null))
         );
         if (gridRows.length > 0) {
-          e.preventDefault();
-          e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-          e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+          clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+          clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
           flashCopied('selection');
-          return;
+          return true;
         }
       }
 
@@ -421,19 +449,17 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             colsSorted.map((c) => (picked.has(`${r}:${c}`) ? buildGridCell(r, c) : null))
           );
           if (gridRows.length > 0) {
-            e.preventDefault();
-            e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-            e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+            clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+            clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
             flashCopied('selection');
-            return;
+            return true;
           }
         }
 
         if (nativeText) {
-          e.preventDefault();
           const cleaned = stripUiSignsMultiline(nativeText);
-          e.clipboardData.setData('text/plain', cleaned);
-          e.clipboardData.setData(
+          clipboardData.setData('text/plain', cleaned);
+          clipboardData.setData(
             'text/html',
             buildExcelHtmlTable(
               cleaned.split(/\r?\n/).map((line) =>
@@ -443,10 +469,36 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             )
           );
           flashCopied('selection');
+          return true;
         }
       }
+
+      return false;
     },
     [selectedCells, buildGridCell, flashCopied]
+  );
+
+  // Document-level synchronous copy listener so Ctrl+C -> external Ctrl+V works reliably
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocCopy = (e: ClipboardEvent) => {
+      const activeTag = document.activeElement?.tagName ?? '';
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('copy', onDocCopy);
+    return () => document.removeEventListener('copy', onDocCopy);
+  }, [selectedCells.size, applyClipboardGridData]);
+
+  const handleNativeCopy = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    },
+    [applyClipboardGridData]
   );
 
   const handleCellMouseDown = (
@@ -456,7 +508,6 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
   ) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button')) return;
-    isDraggingRef.current = true;
 
     if (e.shiftKey && anchorCell) {
       e.preventDefault();
@@ -472,7 +523,10 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
         }
       }
       setSelectedCells(next);
-    } else if (e.ctrlKey || e.metaKey) {
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges();
       setAnchorCell({ r, c });
@@ -483,38 +537,46 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
         else next.add(key);
         return next;
       });
-    } else {
-      setAnchorCell({ r, c });
-      setSelectedCells(new Set([`${r}:${c}`]));
+      return;
     }
+
+    dragRef.current = { active: true, startR: r, startC: c, moved: false };
   };
 
   const handleCellMouseEnter = (r: number, c: number) => {
-    if (!isDraggingRef.current || !anchorCell) return;
-    window.getSelection()?.removeAllRanges();
-    const next = new Set<string>();
-    const r0 = Math.min(anchorCell.r, r);
-    const r1 = Math.max(anchorCell.r, r);
-    const c0 = Math.min(anchorCell.c, c);
-    const c1 = Math.max(anchorCell.c, c);
-    for (let rr = r0; rr <= r1; rr++) {
-      for (let cc = c0; cc <= c1; cc++) {
-        next.add(`${rr}:${cc}`);
+    const drag = dragRef.current;
+    if (!drag || !drag.active) return;
+    if (r !== drag.startR || c !== drag.startC) {
+      drag.moved = true;
+      window.getSelection()?.removeAllRanges();
+      const next = new Set<string>();
+      const r0 = Math.min(drag.startR, r);
+      const r1 = Math.max(drag.startR, r);
+      const c0 = Math.min(drag.startC, c);
+      const c1 = Math.max(drag.startC, c);
+      for (let rr = r0; rr <= r1; rr++) {
+        for (let cc = c0; cc <= c1; cc++) {
+          next.add(`${rr}:${cc}`);
+        }
       }
+      setAnchorCell({ r: drag.startR, c: drag.startC });
+      setSelectedCells(next);
     }
-    setSelectedCells(next);
   };
 
-  const handleTableKeyDown = async (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedCells.size > 0) {
-      const nativeSel = window.getSelection()?.toString() || '';
-      if (!nativeSel) {
-        e.preventDefault();
-        await handleCopySelection();
-      }
-    } else if (e.key === 'Escape' && selectedCells.size > 0) {
-      setSelectedCells(new Set());
-      setAnchorCell(null);
+  const handleCellClick = (r: number, c: number, e: React.MouseEvent<HTMLTableCellElement>) => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    const drag = dragRef.current;
+    const moved = Boolean(drag?.moved);
+    dragRef.current = null;
+    if (moved) return;
+
+    const nativeText = window.getSelection()?.toString() ?? '';
+    if (nativeText.length === 0) {
+      window.getSelection()?.removeAllRanges();
+      setAnchorCell({ r, c });
+      setSelectedCells(new Set([`${r}:${c}`]));
     }
   };
 
@@ -541,7 +603,7 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
               </h4>
             </div>
             <p className="text-xs text-slate-500 mt-0.5 mb-0">
-              Campaigns sorted by Spends — click the arrow beside any Campaign to expand every Keyword / Search Term underneath with Spends, Sales, ROAS, ACOS &amp; Avg MVP.
+              Sorted by Spends — expand any campaign to inspect Keyword impressions, spends, sales, ROAS, CPM &amp; MVP.
             </p>
           </div>
         </div>
@@ -564,20 +626,20 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             </h4>
           </div>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Campaigns sorted by Spends — click the arrow beside any Campaign to expand every Keyword / Search Term underneath with Spends, Sales, ROAS, ACOS &amp; Avg MVP.
+            Click chevron or double-click any Campaign row to reveal Keyword metrics — click any cell and press Ctrl+C to copy cleanly.
           </p>
         </div>
         {onExport && (
           <button type="button" className="btn-primary shrink-0" onClick={onExport}>
             <Download size={14} />
-            <span>Download Campaign → Keywords (.xlsx)</span>
+            <span>Export Campaign → KWs (.xlsx)</span>
           </button>
         )}
       </div>
 
       {periodFilterBar}
 
-      {/* KPI Row */}
+      {/* Executive KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="kpi-card">
           <div className="kpi-label">Active Campaigns</div>
@@ -585,28 +647,28 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             {analytics.totalCampaignCount.toLocaleString('en-US')}
           </div>
           <div className="kpi-hint tabular-nums">
-            {analytics.campaignsWithKeywordsCount} campaigns with {analytics.totalKeywordLinksCount.toLocaleString('en-US')} keywords
+            {analytics.campaignsWithKeywordsCount} linked · {analytics.totalKeywordLinksCount.toLocaleString('en-US')} KWs
           </div>
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Total Campaign Spend</div>
+          <div className="kpi-label">Campaign Spend</div>
           <div className="kpi-value text-[#1D4ED8] tabular-nums">
             ₹{Math.round(analytics.totalCampaignSpend).toLocaleString('en-US')}
           </div>
           <div className="kpi-hint tabular-nums">
-            {analytics.zeroSalesCampaignCount} campaigns contain zero-sales keywords
+            {analytics.zeroSalesCampaignCount} campaigns with 0-sales KWs
           </div>
         </div>
 
         <div className="kpi-card">
-          <div className="kpi-label">Campaign Ad Sales &amp; ROAS</div>
+          <div className="kpi-label">Ad Sales &amp; Blended ROAS</div>
           <div className="kpi-value text-[#0891B2] tabular-nums">
             ₹{Math.round(analytics.totalCampaignAdSales).toLocaleString('en-US')}
           </div>
           <div className="kpi-hint tabular-nums">
-            Blended ROAS: {analytics.blendedRoas.toFixed(2)}x · Avg MVP:{' '}
-            {analytics.overallAvgMvp !== null ? analytics.overallAvgMvp.toFixed(2) : '—'}
+            ROAS {analytics.blendedRoas.toFixed(2)}x · Avg MVP{' '}
+            {analytics.overallAvgMvp !== null ? formatMvpValue(analytics.overallAvgMvp) : '—'}
           </div>
         </div>
 
@@ -614,34 +676,31 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
           <div className="kpi-label">Top Spending Campaign</div>
           <div
             className="kpi-value text-[#0284C7] truncate"
-            style={{ fontSize: '16px' }}
+            style={{ fontSize: '15px' }}
             title={analytics.topCampaignEntry?.campaign || 'None'}
           >
             {analytics.topCampaignEntry ? analytics.topCampaignEntry.campaign : 'None'}
           </div>
           <div className="kpi-hint tabular-nums">
             {analytics.topCampaignEntry
-              ? `${analytics.topCampaignEntry.keywordCount} Keywords · ₹${Math.round(analytics.topCampaignEntry.spends).toLocaleString('en-US')} spend`
+              ? `${analytics.topCampaignEntry.keywordCount} KWs · ₹${Math.round(analytics.topCampaignEntry.spends).toLocaleString('en-US')} spend`
               : '—'}
           </div>
         </div>
       </div>
 
-      {/* Filter & Search Toolbar */}
-      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Unified Filter & Search Bar */}
+      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            {
-              id: 'all' as const,
-              label: `All Campaigns (${analytics.totalCampaignCount})`,
-            },
+            { id: 'all' as const, label: `All (${analytics.totalCampaignCount})` },
             {
               id: 'with_keywords' as const,
               label: `With Keywords (${analytics.campaignsWithKeywordsCount})`,
             },
             {
               id: 'zero_sales_kw' as const,
-              label: `Has Zero-Sales KWs (${analytics.zeroSalesCampaignCount})`,
+              label: `Has 0-Sales KWs (${analytics.zeroSalesCampaignCount})`,
             },
           ].map((btn) => {
             const active = filterMode === btn.id;
@@ -667,7 +726,7 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
               onClick={toggleExpandAll}
               className="px-3 py-1.5 rounded-lg text-xs font-bold border border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A] hover:bg-[#DBEAFE] cursor-pointer transition-colors"
             >
-              {allExpanded ? 'Collapse All Arrows' : 'Expand All Campaigns'}
+              {allExpanded ? 'Collapse All' : 'Expand All'}
             </button>
           )}
         </div>
@@ -683,7 +742,7 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             style={{ paddingLeft: '32px', paddingRight: searchQuery ? '32px' : '12px' }}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search campaign or keyword..."
+            placeholder="Filter campaign or keyword..."
           />
           {searchQuery && (
             <button
@@ -698,16 +757,19 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
         </div>
       </div>
 
-      {/* Table Controls & Excel Copy Bar */}
+      {/* Selection & Copy Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>
-          Showing {filteredAndSorted.length.toLocaleString('en-US')} campaigns (click arrow to expand keywords · click header to sort · drag or Ctrl/Shift-click cells &amp; Copy to Excel without signs)
+        <span className="tabular-nums">
+          {filteredAndSorted.length.toLocaleString('en-US')} campaigns ·{' '}
+          {expandedKeys.size > 0
+            ? `${expandedKeys.size} expanded`
+            : 'click › to expand keywords'}
         </span>
         <div className="flex items-center gap-1.5">
           {selectedCells.size > 0 && (
             <>
               <span className="text-[#1D4ED8] font-bold">
-                {selectedCells.size} cell{selectedCells.size === 1 ? '' : 's'} selected
+                {selectedCells.size} {selectedCells.size === 1 ? 'cell' : 'cells'} selected (Ctrl+C)
               </span>
               <button
                 type="button"
@@ -730,8 +792,8 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                 {copiedMode === 'selection' ? <Check size={13} /> : <Copy size={13} />}
                 <span>
                   {copiedMode === 'selection'
-                    ? `Copied ${selectedCells.size} Cell${selectedCells.size === 1 ? '' : 's'}`
-                    : `Copy Selected (${selectedCells.size})`}
+                    ? `Copied ${selectedCells.size}`
+                    : `Copy (${selectedCells.size})`}
                 </span>
               </button>
             </>
@@ -742,7 +804,11 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
             style={{ minHeight: '30px', padding: '4px 10px', fontSize: '12px' }}
             onClick={handleCopyFullTable}
           >
-            {copiedMode === 'table' ? <Check size={13} className="text-[#0891B2]" /> : <Copy size={13} />}
+            {copiedMode === 'table' ? (
+              <Check size={13} className="text-[#0891B2]" />
+            ) : (
+              <Copy size={13} />
+            )}
             <span>{copiedMode === 'table' ? 'Copied Table' : 'Copy Table'}</span>
           </button>
         </div>
@@ -755,9 +821,9 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
       ) : (
         <div
           ref={wrapRef}
-          className="data-table-wrap"
+          className="data-table-wrap scroll-smooth"
+          style={{ maxHeight: '640px' }}
           tabIndex={0}
-          onKeyDown={handleTableKeyDown}
           onCopy={handleNativeCopy}
         >
           <table ref={tableRef} className="data-table">
@@ -771,10 +837,18 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                       onClick={() => handleSortClick(col.key)}
                       title={`Sort by ${col.label}`}
                       className={`data-th data-th-sortable ${
-                        cIdx === 0 ? 'data-sticky-col data-sticky-edge text-left' : ''
+                        cIdx === 0
+                          ? 'data-sticky-col data-sticky-edge text-left min-w-[240px]'
+                          : col.isNum
+                            ? 'text-right'
+                            : 'text-center'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-1">
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          col.isNum ? 'justify-end pr-3' : ''
+                        }`}
+                      >
                         <span>{col.label}</span>
                         {isSorted ? (
                           sortConfig.dir === 'desc' ? (
@@ -799,7 +873,11 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                   const hasKws = e.keywordCount > 0;
 
                   return (
-                    <tr key={rItem.keyId} className={isExp ? 'bg-[#F8FAFC]' : ''}>
+                    <tr
+                      key={rItem.keyId}
+                      className={isExp ? 'bg-[#F8FAFC]' : ''}
+                      style={{ height: '42px' }}
+                    >
                       {COLUMNS.map((col, cIdx) => {
                         const isSel = selectedCells.has(`${rIdx}:${cIdx}`);
                         if (cIdx === 0) {
@@ -810,33 +888,44 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                               data-c={cIdx}
                               onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                               onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                              onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                               onDoubleClick={() => hasKws && toggleExpand(e.key)}
                               className={`data-td-index data-sticky-col data-sticky-edge font-bold text-left ${
                                 isSel ? 'data-td-selected' : ''
                               }`}
+                              style={{ minWidth: '240px', maxWidth: '320px' }}
                             >
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-2">
                                 {hasKws ? (
                                   <button
                                     type="button"
                                     onMouseDown={(ev) => ev.stopPropagation()}
-                                    onClick={() => toggleExpand(e.key)}
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      toggleExpand(e.key);
+                                    }}
                                     aria-expanded={isExp}
-                                    aria-label={isExp ? `Collapse ${e.campaign}` : `Expand ${e.campaign}`}
-                                    className="w-5 h-5 inline-flex items-center justify-center rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white cursor-pointer shrink-0 transition-colors select-none"
+                                    aria-label={
+                                      isExp ? `Collapse ${e.campaign}` : `Expand ${e.campaign}`
+                                    }
+                                    className="w-6 h-6 inline-flex items-center justify-center rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white cursor-pointer shrink-0 transition-colors select-none"
                                   >
-                                    {isExp ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                    {isExp ? (
+                                      <ChevronDown size={14} />
+                                    ) : (
+                                      <ChevronRight size={14} />
+                                    )}
                                   </button>
                                 ) : (
                                   <span
                                     aria-hidden="true"
-                                    className="w-5 h-5 inline-flex items-center justify-center rounded bg-slate-100 border border-slate-200 text-slate-400 shrink-0 select-none text-[10px]"
+                                    className="w-6 h-6 inline-flex items-center justify-center text-slate-300 shrink-0 select-none text-xs"
                                   >
                                     —
                                   </span>
                                 )}
                                 <span
-                                  className="text-left font-bold text-[#1E3A8A] selectable-text"
+                                  className="text-left font-bold text-[#1E3A8A] selectable-text leading-snug"
                                   style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
                                 >
                                   {e.campaign}
@@ -854,20 +943,26 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                               data-c={cIdx}
                               onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                               onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                              className={`data-td ${isSel ? 'data-td-selected' : ''}`}
+                              onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                              className={`data-td text-center text-xs font-semibold ${
+                                e.keywordCount > 0 ? 'text-[#1D4ED8]' : 'text-slate-400'
+                              } ${isSel ? 'data-td-selected' : ''}`}
                             >
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
-                                  e.keywordCount > 0
-                                    ? 'bg-[#DBEAFE] text-[#1E3A8A] border border-[#93C5FD]'
-                                    : 'bg-slate-100 text-slate-500 border border-slate-200'
-                                }`}
-                              >
-                                {e.keywordCount} {e.keywordCount === 1 ? 'Keyword' : 'Keywords'}
-                              </span>
+                              {e.keywordCount} {e.keywordCount === 1 ? 'KW' : 'KWs'}
                             </td>
                           );
                         }
+
+                        const trend =
+                          col.key === 'adRoas'
+                            ? e.roasTrend
+                            : col.key === 'adSales'
+                              ? e.salesTrend
+                              : col.key === 'adOrders'
+                                ? e.ordersTrend
+                                : col.key === 'avgMvp'
+                                  ? e.mvpTrend
+                                  : null;
 
                         return (
                           <td
@@ -876,15 +971,16 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                             className={`data-td font-semibold text-slate-800 ${
                               isSel ? 'data-td-selected' : ''
                             }`}
                           >
-                            <span className="inline-flex items-center justify-center">
+                            <span className="metric-cell-aligned">
                               <span>{getCellText(rItem, cIdx)}</span>
-                              {col.key === 'adRoas' && <RoasTrendIndicator trend={e.roasTrend} />}
-                              {col.key === 'adSales' && <RoasTrendIndicator trend={e.salesTrend} />}
-                              {col.key === 'adOrders' && <RoasTrendIndicator trend={e.ordersTrend} />}
+                              <span className="inline-flex items-center justify-start w-3">
+                                {trend && <RoasTrendIndicator trend={trend} />}
+                              </span>
                             </span>
                           </td>
                         );
@@ -893,10 +989,14 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                   );
                 }
 
-                // Expanded Keyword child row under Campaign
+                // Expanded Keyword child row
                 const k = rItem.child!;
                 return (
-                  <tr key={rItem.keyId} className="data-row-city">
+                  <tr
+                    key={rItem.keyId}
+                    className="data-row-city"
+                    style={{ height: '38px' }}
+                  >
                     {COLUMNS.map((col, cIdx) => {
                       const isSel = selectedCells.has(`${rIdx}:${cIdx}`);
                       if (cIdx === 0) {
@@ -907,17 +1007,19 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                            className={`data-td-index data-sticky-col data-sticky-edge text-left pl-8 ${
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                            className={`data-td-index data-sticky-col data-sticky-edge text-left pl-9 border-l-2 border-l-[#38BDF8] ${
                               isSel ? 'data-td-selected' : ''
                             }`}
-                            style={{ background: '#F0F9FF', color: '#0369A1', fontWeight: 600 }}
+                            style={{
+                              background: '#F0F9FF',
+                              color: '#0369A1',
+                              fontWeight: 600,
+                              minWidth: '240px',
+                              maxWidth: '320px',
+                            }}
                           >
-                            <span className="inline-flex items-center gap-1.5">
-                              <span aria-hidden="true" className="text-[#0284C7] select-none">
-                                ↳
-                              </span>
-                              <span className="selectable-text">{k.keyword}</span>
-                            </span>
+                            <span className="selectable-text">{k.keyword}</span>
                           </td>
                         );
                       }
@@ -930,18 +1032,27 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                            className={`data-td ${isSel ? 'data-td-selected' : ''}`}
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                            className={`data-td text-center text-[11.5px] font-semibold text-[#0369A1] ${
+                              isSel ? 'data-td-selected' : ''
+                            }`}
                             style={{ background: '#F0F9FF' }}
                           >
-                            <span className="inline-flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold text-[#0369A1]">
-                              <span>{k.spendSharePct.toFixed(2)}% Share</span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#DBEAFE] text-[#1E3A8A]">
-                                {k.matchType}
-                              </span>
-                            </span>
+                            {k.spendSharePct.toFixed(1)}% · {k.matchType}
                           </td>
                         );
                       }
+
+                      const trend =
+                        col.key === 'adRoas'
+                          ? k.roasTrend
+                          : col.key === 'adSales'
+                            ? k.salesTrend
+                            : col.key === 'adOrders'
+                              ? k.ordersTrend
+                              : col.key === 'avgMvp'
+                                ? k.mvpTrend
+                                : null;
 
                       return (
                         <td
@@ -950,14 +1061,15 @@ export const CampaignKeywordsPanel: React.FC<CampaignKeywordsPanelProps> = ({
                           data-c={cIdx}
                           onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                           onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                          onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                           className={`data-td text-slate-700 ${isSel ? 'data-td-selected' : ''}`}
                           style={{ background: '#F0F9FF' }}
                         >
-                          <span className="inline-flex items-center justify-center">
+                          <span className="metric-cell-aligned">
                             <span>{getCellText(rItem, cIdx)}</span>
-                            {col.key === 'adRoas' && <RoasTrendIndicator trend={k.roasTrend} />}
-                            {col.key === 'adSales' && <RoasTrendIndicator trend={k.salesTrend} />}
-                            {col.key === 'adOrders' && <RoasTrendIndicator trend={k.ordersTrend} />}
+                            <span className="inline-flex items-center justify-start w-3">
+                              {trend && <RoasTrendIndicator trend={trend} />}
+                            </span>
                           </span>
                         </td>
                       );

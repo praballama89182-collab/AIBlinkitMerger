@@ -17,6 +17,7 @@ import type {
   KeywordCannibalizationAnalytics,
   KeywordCannibalizationEntry,
 } from '../utils/keywordCannibalization';
+import { formatMvpValue } from '../utils/analytics';
 import {
   buildExcelHtmlTable,
   buildExcelTsv,
@@ -33,13 +34,13 @@ type SortKey =
   | 'campaignCount'
   | 'impressions'
   | 'spends'
-  | 'cpm'
-  | 'atc'
-  | 'adOrders'
   | 'adSales'
   | 'adRoas'
-  | 'acos'
-  | 'avgMvp';
+  | 'cpm'
+  | 'avgMvp'
+  | 'atc'
+  | 'adOrders'
+  | 'acos';
 
 interface KeywordCannibalizationPanelProps {
   analytics: KeywordCannibalizationAnalytics;
@@ -50,18 +51,18 @@ interface KeywordCannibalizationPanelProps {
   onExport?: () => Promise<void>;
 }
 
-const COLUMNS: Array<{ key: SortKey; label: string }> = [
-  { key: 'keyword', label: 'KEYWORD / SEARCH TERM' },
-  { key: 'campaignCount', label: 'CAMPAIGNS' },
-  { key: 'impressions', label: 'IMPRESSIONS' },
-  { key: 'spends', label: 'SPENDS (₹)' },
-  { key: 'avgMvp', label: 'AVG MVP' },
-  { key: 'cpm', label: 'CPM (₹)' },
-  { key: 'atc', label: 'ATC' },
-  { key: 'adOrders', label: 'AD ORDERS' },
-  { key: 'adSales', label: 'AD SALES (₹)' },
-  { key: 'adRoas', label: 'AD ROAS' },
-  { key: 'acos', label: 'ACOS' },
+const COLUMNS: Array<{ key: SortKey; label: string; isNum?: boolean }> = [
+  { key: 'keyword', label: 'KEYWORD / CAMPAIGN' },
+  { key: 'campaignCount', label: 'OVERLAP · ACTION' },
+  { key: 'impressions', label: 'IMPRESSIONS', isNum: true },
+  { key: 'spends', label: 'SPENDS (₹)', isNum: true },
+  { key: 'adSales', label: 'AD SALES (₹)', isNum: true },
+  { key: 'adRoas', label: 'AD ROAS', isNum: true },
+  { key: 'cpm', label: 'CPM (₹)', isNum: true },
+  { key: 'avgMvp', label: 'AVG MVP', isNum: true },
+  { key: 'atc', label: 'ATC', isNum: true },
+  { key: 'adOrders', label: 'AD ORDERS', isNum: true },
+  { key: 'acos', label: 'ACOS', isNum: true },
 ];
 
 interface RenderedRow {
@@ -93,12 +94,13 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
     dir: 'desc',
   });
 
-  // Cell range selection for Excel-style copy-paste
+  // Excel-style cell range selection & copy state
   const [selectedCells, setSelectedCells] = useState<Set<string>>(new Set());
   const [anchorCell, setAnchorCell] = useState<{ r: number; c: number } | null>(null);
   const [copiedMode, setCopiedMode] = useState<'none' | 'selection' | 'table'>('none');
-  const isDraggingRef = useRef(false);
-  const dragMovedRef = useRef(false);
+  const dragRef = useRef<{ active: boolean; startR: number; startC: number; moved: boolean } | null>(
+    null
+  );
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -110,11 +112,26 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
 
   useEffect(() => {
     const onUp = () => {
-      isDraggingRef.current = false;
+      if (dragRef.current) {
+        dragRef.current.active = false;
+      }
     };
     window.addEventListener('mouseup', onUp);
     return () => window.removeEventListener('mouseup', onUp);
   }, []);
+
+  // Click anywhere outside the table immediately deselects selected cells
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setSelectedCells(new Set());
+        setAnchorCell(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [selectedCells.size]);
 
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -129,7 +146,7 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
       return true;
     });
 
-    const sorted = [...list].sort((a, b) => {
+    return [...list].sort((a, b) => {
       if (sortConfig.key === 'keyword') {
         const cmp = a.keyword.localeCompare(b.keyword);
         return sortConfig.dir === 'asc' ? cmp : -cmp;
@@ -148,7 +165,6 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
       if (va === vb) return b.spends - a.spends;
       return sortConfig.dir === 'desc' ? vb - va : va - vb;
     });
-    return sorted;
   }, [analytics.entries, filterMode, searchQuery, sortConfig]);
 
   const renderedRows = useMemo<RenderedRow[]>(() => {
@@ -213,23 +229,32 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
         case 'keyword':
           return stripUiSigns(e.keyword);
         case 'campaignCount':
-          return `${e.campaignCount} (${e.overlapStatus})`;
+          return `${e.campaignCount} ${e.campaignCount === 1 ? 'Camp.' : 'Camps.'} · ${e.overlapStatus}`;
         case 'impressions':
           return e.impressions.toLocaleString('en-US');
         case 'spends':
-          return e.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 'avgMvp':
-          return e.avgMvp !== null ? e.avgMvp.toFixed(2) : '—';
+          return e.spends.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'adSales':
+          return e.adSales.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'adRoas':
+          return e.adRoas.toFixed(2);
         case 'cpm':
-          return e.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return e.cpm.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          });
+        case 'avgMvp':
+          return e.avgMvp !== null ? formatMvpValue(e.avgMvp) : '—';
         case 'atc':
           return e.atc.toLocaleString('en-US');
         case 'adOrders':
           return e.adOrders.toLocaleString('en-US');
-        case 'adSales':
-          return e.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        case 'adRoas':
-          return e.adRoas.toFixed(2);
         case 'acos':
           return `${e.acos.toFixed(2)}%`;
         default:
@@ -242,24 +267,33 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
         return stripUiSigns(c.campaign);
       case 'campaignCount':
         return row.entry.campaignCount > 1
-          ? `${c.spendSharePct.toFixed(2)}% Spend Share · ${c.recommendedAction}`
-          : `${c.spendSharePct.toFixed(2)}% Spend Share`;
+          ? `${c.spendSharePct.toFixed(1)}% · ${c.recommendedAction}`
+          : `${c.spendSharePct.toFixed(1)}% Share`;
       case 'impressions':
         return c.impressions.toLocaleString('en-US');
       case 'spends':
-        return c.spends.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 'avgMvp':
-        return c.avgMvp !== null ? c.avgMvp.toFixed(2) : '—';
+        return c.spends.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'adSales':
+        return c.adSales.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'adRoas':
+        return c.adRoas.toFixed(2);
       case 'cpm':
-        return c.cpm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return c.cpm.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      case 'avgMvp':
+        return c.avgMvp !== null ? formatMvpValue(c.avgMvp) : '—';
       case 'atc':
         return c.atc.toLocaleString('en-US');
       case 'adOrders':
         return c.adOrders.toLocaleString('en-US');
-      case 'adSales':
-        return c.adSales.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      case 'adRoas':
-        return c.adRoas.toFixed(2);
       case 'acos':
         return `${c.acos.toFixed(2)}%`;
       default:
@@ -331,32 +365,24 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
     return ok;
   }, [selectedCells, buildGridCell, flashCopied, handleCopyFullTable]);
 
-  // Global Ctrl+C / Cmd+C and Escape support when cells are selected
+  // Escape deselects without interrupting native Ctrl+C -> copy event
   useEffect(() => {
     const onDocKeyDown = (e: KeyboardEvent) => {
       if (selectedCells.size === 0) return;
       const activeTag = document.activeElement?.tagName ?? '';
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
-
       if (e.key === 'Escape') {
         setSelectedCells(new Set());
         setAnchorCell(null);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-        const nativeText = window.getSelection()?.toString() ?? '';
-        if (selectedCells.size === 1 && nativeText.length > 0) return;
-        e.preventDefault();
-        void handleCopySelection();
       }
     };
     document.addEventListener('keydown', onDocKeyDown);
     return () => document.removeEventListener('keydown', onDocKeyDown);
-  }, [selectedCells, handleCopySelection]);
+  }, [selectedCells.size]);
 
-  const handleNativeCopy = useCallback(
-    (e: React.ClipboardEvent<HTMLDivElement>) => {
+  const applyClipboardGridData = useCallback(
+    (clipboardData: DataTransfer | null): boolean => {
+      if (!clipboardData) return false;
       const nativeSel = window.getSelection();
       const nativeText = nativeSel?.toString() ?? '';
 
@@ -378,11 +404,10 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
           colsSorted.map((c) => (selectedCells.has(`${r}:${c}`) ? buildGridCell(r, c) : null))
         );
         if (gridRows.length > 0) {
-          e.preventDefault();
-          e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-          e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+          clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+          clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
           flashCopied('selection');
-          return;
+          return true;
         }
       }
 
@@ -410,19 +435,17 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             colsSorted.map((c) => (picked.has(`${r}:${c}`) ? buildGridCell(r, c) : null))
           );
           if (gridRows.length > 0) {
-            e.preventDefault();
-            e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-            e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+            clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+            clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
             flashCopied('selection');
-            return;
+            return true;
           }
         }
 
         if (nativeText) {
-          e.preventDefault();
           const cleaned = stripUiSignsMultiline(nativeText);
-          e.clipboardData.setData('text/plain', cleaned);
-          e.clipboardData.setData(
+          clipboardData.setData('text/plain', cleaned);
+          clipboardData.setData(
             'text/html',
             buildExcelHtmlTable(
               cleaned.split(/\r?\n/).map((line) =>
@@ -432,10 +455,36 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             )
           );
           flashCopied('selection');
+          return true;
         }
       }
+
+      return false;
     },
     [selectedCells, buildGridCell, flashCopied]
+  );
+
+  // Document-level synchronous copy listener so Ctrl+C -> external Ctrl+V works reliably
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocCopy = (e: ClipboardEvent) => {
+      const activeTag = document.activeElement?.tagName ?? '';
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('copy', onDocCopy);
+    return () => document.removeEventListener('copy', onDocCopy);
+  }, [selectedCells.size, applyClipboardGridData]);
+
+  const handleNativeCopy = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    },
+    [applyClipboardGridData]
   );
 
   const handleCellMouseDown = (
@@ -445,8 +494,6 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
   ) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button')) return;
-    isDraggingRef.current = true;
-    dragMovedRef.current = false;
 
     if (e.shiftKey && anchorCell) {
       e.preventDefault();
@@ -462,7 +509,10 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
         }
       }
       setSelectedCells(next);
-    } else if (e.ctrlKey || e.metaKey) {
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       window.getSelection()?.removeAllRanges();
       setAnchorCell({ r, c });
@@ -473,39 +523,46 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
         else next.add(key);
         return next;
       });
-    } else {
-      setAnchorCell({ r, c });
-      setSelectedCells(new Set([`${r}:${c}`]));
+      return;
     }
+
+    dragRef.current = { active: true, startR: r, startC: c, moved: false };
   };
 
   const handleCellMouseEnter = (r: number, c: number) => {
-    if (!isDraggingRef.current || !anchorCell) return;
-    dragMovedRef.current = true;
-    window.getSelection()?.removeAllRanges();
-    const next = new Set<string>();
-    const r0 = Math.min(anchorCell.r, r);
-    const r1 = Math.max(anchorCell.r, r);
-    const c0 = Math.min(anchorCell.c, c);
-    const c1 = Math.max(anchorCell.c, c);
-    for (let rr = r0; rr <= r1; rr++) {
-      for (let cc = c0; cc <= c1; cc++) {
-        next.add(`${rr}:${cc}`);
+    const drag = dragRef.current;
+    if (!drag || !drag.active) return;
+    if (r !== drag.startR || c !== drag.startC) {
+      drag.moved = true;
+      window.getSelection()?.removeAllRanges();
+      const next = new Set<string>();
+      const r0 = Math.min(drag.startR, r);
+      const r1 = Math.max(drag.startR, r);
+      const c0 = Math.min(drag.startC, c);
+      const c1 = Math.max(drag.startC, c);
+      for (let rr = r0; rr <= r1; rr++) {
+        for (let cc = c0; cc <= c1; cc++) {
+          next.add(`${rr}:${cc}`);
+        }
       }
+      setAnchorCell({ r: drag.startR, c: drag.startC });
+      setSelectedCells(next);
     }
-    setSelectedCells(next);
   };
 
-  const handleTableKeyDown = async (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedCells.size > 0) {
-      const nativeSel = window.getSelection()?.toString() || '';
-      if (!nativeSel) {
-        e.preventDefault();
-        await handleCopySelection();
-      }
-    } else if (e.key === 'Escape' && selectedCells.size > 0) {
-      setSelectedCells(new Set());
-      setAnchorCell(null);
+  const handleCellClick = (r: number, c: number, e: React.MouseEvent<HTMLTableCellElement>) => {
+    if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    const drag = dragRef.current;
+    const moved = Boolean(drag?.moved);
+    dragRef.current = null;
+    if (moved) return;
+
+    const nativeText = window.getSelection()?.toString() ?? '';
+    if (nativeText.length === 0) {
+      window.getSelection()?.removeAllRanges();
+      setAnchorCell({ r, c });
+      setSelectedCells(new Set([`${r}:${c}`]));
     }
   };
 
@@ -528,11 +585,11 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             <div className="flex items-center gap-2">
               <GitFork size={16} className="text-[#1D4ED8]" />
               <h4 className="font-display text-base font-bold text-[#1E3A8A] m-0">
-                Keyword Cannibalization &amp; Campaign Overlap ({displayPeriod})
+                Keyword → Campaigns Overlap &amp; Cannibalization ({displayPeriod})
               </h4>
             </div>
             <p className="text-xs text-slate-500 mt-0.5 mb-0">
-              Keywords &amp; Search Terms sorted by Spends — click the arrow beside any keyword to inspect every competing Campaign and compare Spend Share %, ROAS, and ACOS.
+              Sorted by Spends — expand any keyword to inspect competing campaigns, spend share &amp; ROAS efficiency.
             </p>
           </div>
         </div>
@@ -551,17 +608,17 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
           <div className="flex items-center gap-2">
             <GitFork size={16} className="text-[#1D4ED8]" />
             <h4 className="font-display text-base font-bold text-[#1E3A8A] m-0">
-              Keyword Cannibalization &amp; Campaign Overlap ({displayPeriod})
+              Keyword → Campaigns Overlap &amp; Cannibalization ({displayPeriod})
             </h4>
           </div>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            Keywords &amp; Search Terms sorted by Spends — click the arrow beside any keyword to inspect every competing Campaign and compare Spend Share %, ROAS, and ACOS.
+            Click chevron or double-click any Keyword row to reveal competing Campaigns — click any cell and press Ctrl+C to copy cleanly.
           </p>
         </div>
         {onExport && (
           <button type="button" className="btn-primary shrink-0" onClick={onExport}>
             <Download size={14} />
-            <span>Download Keyword Cannibalization (.xlsx)</span>
+            <span>Export KW Overlap (.xlsx)</span>
           </button>
         )}
       </div>
@@ -576,27 +633,28 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
               {analytics.cannibalizedKeywordCount.toLocaleString('en-US')}
             </div>
             <div className="kpi-hint tabular-nums">
-              Out of {analytics.totalKeywordCount.toLocaleString('en-US')} active keywords ({analytics.highOverlapCount} in 3+ campaigns)
+              Out of {analytics.totalKeywordCount.toLocaleString('en-US')} KWs ({analytics.highOverlapCount} in 3+ camps)
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Cannibalized Keyword Spend</div>
+            <div className="kpi-label">Cannibalized KW Spend</div>
             <div className="kpi-value text-[#1D4ED8] tabular-nums">
               ₹{Math.round(analytics.cannibalizedSpend).toLocaleString('en-US')}
             </div>
             <div className="kpi-hint tabular-nums">
-              {analytics.cannibalizedSpendPct.toFixed(2)}% of total ₹{Math.round(analytics.totalKeywordSpend).toLocaleString('en-US')} KW spend
+              {analytics.cannibalizedSpendPct.toFixed(2)}% of ₹{Math.round(analytics.totalKeywordSpend).toLocaleString('en-US')} KW spend
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Cannibalized Ad Sales &amp; ROAS</div>
+            <div className="kpi-label">Overlap Sales &amp; ROAS</div>
             <div className="kpi-value text-[#0891B2] tabular-nums">
               ₹{Math.round(analytics.cannibalizedAdSales).toLocaleString('en-US')}
             </div>
             <div className="kpi-hint tabular-nums">
-              Blended Overlap ROAS: {analytics.cannibalizedRoas.toFixed(2)}x
+              ROAS {analytics.cannibalizedRoas.toFixed(2)}x · Avg MVP{' '}
+              {analytics.overallAvgMvp !== null ? formatMvpValue(analytics.overallAvgMvp) : '—'}
             </div>
           </div>
 
@@ -604,35 +662,32 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             <div className="kpi-label">Top Overlapping Keyword</div>
             <div
               className="kpi-value text-[#0284C7] truncate"
-              style={{ fontSize: '16px' }}
+              style={{ fontSize: '15px' }}
               title={analytics.topOverlapEntry?.keyword || 'None'}
             >
               {analytics.topOverlapEntry ? analytics.topOverlapEntry.keyword : 'No Overlaps'}
             </div>
             <div className="kpi-hint tabular-nums">
               {analytics.topOverlapEntry
-                ? `${analytics.topOverlapEntry.campaignCount} Campaigns · ₹${Math.round(analytics.topOverlapEntry.spends).toLocaleString('en-US')} spend`
-                : 'Every keyword runs in a single campaign'}
+                ? `${analytics.topOverlapEntry.campaignCount} Camps · ₹${Math.round(analytics.topOverlapEntry.spends).toLocaleString('en-US')} spend`
+                : 'Single campaign per keyword'}
             </div>
           </div>
         </div>
       )}
 
-      {/* Search & Overlap Filter Toolbar */}
-      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Unified Filter & Search Toolbar */}
+      <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            {
-              id: 'all' as const,
-              label: `All Keywords (${analytics.totalKeywordCount})`,
-            },
+            { id: 'all' as const, label: `All (${analytics.totalKeywordCount})` },
             {
               id: 'cannibalized' as const,
-              label: `Cannibalized (2+ Campaigns) (${analytics.cannibalizedKeywordCount})`,
+              label: `Overlap 2+ (${analytics.cannibalizedKeywordCount})`,
             },
             {
               id: 'high_overlap' as const,
-              label: `High Overlap (3+) (${analytics.highOverlapCount})`,
+              label: `High 3+ (${analytics.highOverlapCount})`,
             },
           ].map((btn) => {
             const active = filterMode === btn.id;
@@ -657,7 +712,7 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             onClick={toggleExpandAll}
             className="px-3 py-1.5 rounded-lg text-xs font-bold border border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A] hover:bg-[#DBEAFE] cursor-pointer transition-colors"
           >
-            {allExpanded ? 'Collapse All Arrows' : 'Expand All Keywords'}
+            {allExpanded ? 'Collapse All' : 'Expand All'}
           </button>
         </div>
 
@@ -672,7 +727,7 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             style={{ paddingLeft: '32px', paddingRight: searchQuery ? '32px' : '12px' }}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search keyword or campaign..."
+            placeholder="Filter keyword or campaign..."
           />
           {searchQuery && (
             <button
@@ -689,14 +744,17 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
 
       {/* Table Controls & Selection Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>
-          Showing {filteredAndSorted.length.toLocaleString('en-US')} keywords (click arrow to expand competing campaigns · click header to sort · drag or Ctrl/Shift-click cells &amp; Copy to Excel)
+        <span className="tabular-nums">
+          {filteredAndSorted.length.toLocaleString('en-US')} keywords ·{' '}
+          {expandedKeys.size > 0
+            ? `${expandedKeys.size} expanded`
+            : 'click › to expand campaigns'}
         </span>
         <div className="flex items-center gap-1.5">
           {selectedCells.size > 0 && (
             <>
               <span className="text-[#1D4ED8] font-bold">
-                {selectedCells.size} cell{selectedCells.size === 1 ? '' : 's'} selected
+                {selectedCells.size} {selectedCells.size === 1 ? 'cell' : 'cells'} selected (Ctrl+C)
               </span>
               <button
                 type="button"
@@ -719,8 +777,8 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                 {copiedMode === 'selection' ? <Check size={13} /> : <Copy size={13} />}
                 <span>
                   {copiedMode === 'selection'
-                    ? `Copied ${selectedCells.size} Cell${selectedCells.size === 1 ? '' : 's'}`
-                    : `Copy Selected (${selectedCells.size})`}
+                    ? `Copied ${selectedCells.size}`
+                    : `Copy (${selectedCells.size})`}
                 </span>
               </button>
             </>
@@ -731,7 +789,11 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
             style={{ minHeight: '30px', padding: '4px 10px', fontSize: '12px' }}
             onClick={handleCopyFullTable}
           >
-            {copiedMode === 'table' ? <Check size={13} className="text-[#0891B2]" /> : <Copy size={13} />}
+            {copiedMode === 'table' ? (
+              <Check size={13} className="text-[#0891B2]" />
+            ) : (
+              <Copy size={13} />
+            )}
             <span>{copiedMode === 'table' ? 'Copied Table' : 'Copy Table'}</span>
           </button>
         </div>
@@ -744,9 +806,9 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
       ) : (
         <div
           ref={wrapRef}
-          className="data-table-wrap"
+          className="data-table-wrap scroll-smooth"
+          style={{ maxHeight: '640px' }}
           tabIndex={0}
-          onKeyDown={handleTableKeyDown}
           onCopy={handleNativeCopy}
         >
           <table ref={tableRef} className="data-table">
@@ -760,10 +822,18 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                       onClick={() => handleSortClick(col.key)}
                       title={`Sort by ${col.label}`}
                       className={`data-th data-th-sortable ${
-                        cIdx === 0 ? 'data-sticky-col data-sticky-edge text-left' : ''
+                        cIdx === 0
+                          ? 'data-sticky-col data-sticky-edge text-left min-w-[240px]'
+                          : col.isNum
+                            ? 'text-right'
+                            : 'text-center'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-1">
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          col.isNum ? 'justify-end pr-3' : ''
+                        }`}
+                      >
                         <span>{col.label}</span>
                         {isSorted ? (
                           sortConfig.dir === 'desc' ? (
@@ -785,10 +855,13 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                 if (rItem.kind === 'parent') {
                   const e = rItem.entry;
                   const isExp = expandedKeys.has(e.key);
-                  const rowBgClass = e.isCannibalized ? 'bg-[#F8FAFC]' : '';
 
                   return (
-                    <tr key={rItem.keyId} className={rowBgClass}>
+                    <tr
+                      key={rItem.keyId}
+                      className={isExp || e.isCannibalized ? 'bg-[#F8FAFC]' : ''}
+                      style={{ height: '42px' }}
+                    >
                       {COLUMNS.map((col, cIdx) => {
                         const isSel = selectedCells.has(`${rIdx}:${cIdx}`);
                         if (cIdx === 0) {
@@ -799,24 +872,33 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                               data-c={cIdx}
                               onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                               onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                              onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                               onDoubleClick={() => toggleExpand(e.key)}
                               className={`data-td-index data-sticky-col data-sticky-edge font-bold text-left ${
                                 isSel ? 'data-td-selected' : ''
                               }`}
+                              style={{ minWidth: '240px', maxWidth: '320px' }}
                             >
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   onMouseDown={(ev) => ev.stopPropagation()}
-                                  onClick={() => toggleExpand(e.key)}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    toggleExpand(e.key);
+                                  }}
                                   aria-expanded={isExp}
                                   aria-label={isExp ? `Collapse ${e.keyword}` : `Expand ${e.keyword}`}
-                                  className="w-5 h-5 inline-flex items-center justify-center rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white cursor-pointer shrink-0 transition-colors select-none"
+                                  className="w-6 h-6 inline-flex items-center justify-center rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white cursor-pointer shrink-0 transition-colors select-none"
                                 >
-                                  {isExp ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                  {isExp ? (
+                                    <ChevronDown size={14} />
+                                  ) : (
+                                    <ChevronRight size={14} />
+                                  )}
                                 </button>
                                 <span
-                                  className="text-left font-bold text-[#1E3A8A] selectable-text"
+                                  className="text-left font-bold text-[#1E3A8A] selectable-text leading-snug"
                                   style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
                                 >
                                   {e.keyword}
@@ -827,6 +909,12 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                         }
 
                         if (cIdx === 1) {
+                          const overlapTone =
+                            e.campaignCount >= 3
+                              ? 'text-[#1E3A8A] font-bold'
+                              : e.campaignCount === 2
+                                ? 'text-[#0284C7] font-semibold'
+                                : 'text-slate-500 font-medium';
                           return (
                             <td
                               key={col.key}
@@ -834,22 +922,26 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                               data-c={cIdx}
                               onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                               onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                              className={`data-td ${isSel ? 'data-td-selected' : ''}`}
+                              onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                              className={`data-td text-center text-xs ${overlapTone} ${
+                                isSel ? 'data-td-selected' : ''
+                              }`}
                             >
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
-                                  e.campaignCount >= 3
-                                    ? 'bg-[#DBEAFE] text-[#1E3A8A] border border-[#93C5FD]'
-                                    : e.campaignCount === 2
-                                      ? 'bg-[#E0F2FE] text-[#0369A1] border border-[#7DD3FC]'
-                                      : 'bg-slate-100 text-slate-600 border border-slate-200'
-                                }`}
-                              >
-                                {e.campaignCount} {e.campaignCount === 1 ? 'Camp.' : 'Camps.'} · {e.overlapStatus}
-                              </span>
+                              {e.campaignCount} {e.campaignCount === 1 ? 'Camp.' : 'Camps.'} · {e.overlapStatus}
                             </td>
                           );
                         }
+
+                        const trend =
+                          col.key === 'adRoas'
+                            ? e.roasTrend
+                            : col.key === 'adSales'
+                              ? e.salesTrend
+                              : col.key === 'adOrders'
+                                ? e.ordersTrend
+                                : col.key === 'avgMvp'
+                                  ? e.mvpTrend
+                                  : null;
 
                         return (
                           <td
@@ -858,15 +950,16 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                             className={`data-td font-semibold text-slate-800 ${
                               isSel ? 'data-td-selected' : ''
                             }`}
                           >
-                            <span className="inline-flex items-center justify-center">
+                            <span className="metric-cell-aligned">
                               <span>{getCellText(rItem, cIdx)}</span>
-                              {col.key === 'adRoas' && <RoasTrendIndicator trend={e.roasTrend} />}
-                              {col.key === 'adSales' && <RoasTrendIndicator trend={e.salesTrend} />}
-                              {col.key === 'adOrders' && <RoasTrendIndicator trend={e.ordersTrend} />}
+                              <span className="inline-flex items-center justify-start w-3">
+                                {trend && <RoasTrendIndicator trend={trend} />}
+                              </span>
                             </span>
                           </td>
                         );
@@ -883,7 +976,11 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                   rItem.entry.campaignCount > 1 && c.recommendedAction.startsWith('Pause');
 
                 return (
-                  <tr key={rItem.keyId} className="data-row-city">
+                  <tr
+                    key={rItem.keyId}
+                    className="data-row-city"
+                    style={{ height: '38px' }}
+                  >
                     {COLUMNS.map((col, cIdx) => {
                       const isSel = selectedCells.has(`${rIdx}:${cIdx}`);
                       if (cIdx === 0) {
@@ -894,22 +991,29 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                            className={`data-td-index data-sticky-col data-sticky-edge text-left pl-8 ${
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                            className={`data-td-index data-sticky-col data-sticky-edge text-left pl-9 border-l-2 border-l-[#38BDF8] ${
                               isSel ? 'data-td-selected' : ''
                             }`}
-                            style={{ background: '#F0F9FF', color: '#0369A1', fontWeight: 600 }}
+                            style={{
+                              background: '#F0F9FF',
+                              color: '#0369A1',
+                              fontWeight: 600,
+                              minWidth: '240px',
+                              maxWidth: '320px',
+                            }}
                           >
-                            <span className="inline-flex items-center gap-1.5">
-                              <span aria-hidden="true" className="text-[#0284C7] select-none">
-                                ↳
-                              </span>
-                              <span className="selectable-text">{c.campaign}</span>
-                            </span>
+                            <span className="selectable-text">{c.campaign}</span>
                           </td>
                         );
                       }
 
                       if (cIdx === 1) {
+                        const actionColor = isKeepWinner
+                          ? 'text-[#1E3A8A]'
+                          : isBleeder
+                            ? 'text-red-700'
+                            : 'text-[#0369A1]';
                         return (
                           <td
                             key={col.key}
@@ -917,28 +1021,29 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                             data-c={cIdx}
                             onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                             onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
-                            className={`data-td ${isSel ? 'data-td-selected' : ''}`}
+                            onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
+                            className={`data-td text-center text-[11.5px] font-semibold ${actionColor} ${
+                              isSel ? 'data-td-selected' : ''
+                            }`}
                             style={{ background: '#F0F9FF' }}
                           >
-                            <span className="inline-flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold text-[#0369A1]">
-                              <span>{c.spendSharePct.toFixed(2)}% Share</span>
-                              {rItem.entry.campaignCount > 1 && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] ${
-                                    isKeepWinner
-                                      ? 'bg-[#DBEAFE] text-[#1E3A8A]'
-                                      : isBleeder
-                                        ? 'bg-sky-100 text-[#0369A1] border border-sky-300'
-                                        : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  {c.recommendedAction}
-                                </span>
-                              )}
-                            </span>
+                            {rItem.entry.campaignCount > 1
+                              ? `${c.spendSharePct.toFixed(1)}% · ${c.recommendedAction}`
+                              : `${c.spendSharePct.toFixed(1)}% Share`}
                           </td>
                         );
                       }
+
+                      const trend =
+                        col.key === 'adRoas'
+                          ? c.roasTrend
+                          : col.key === 'adSales'
+                            ? c.salesTrend
+                            : col.key === 'adOrders'
+                              ? c.ordersTrend
+                              : col.key === 'avgMvp'
+                                ? c.mvpTrend
+                                : null;
 
                       return (
                         <td
@@ -947,14 +1052,15 @@ export const KeywordCannibalizationPanel: React.FC<KeywordCannibalizationPanelPr
                           data-c={cIdx}
                           onMouseDown={(ev) => handleCellMouseDown(rIdx, cIdx, ev)}
                           onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
+                          onClick={(ev) => handleCellClick(rIdx, cIdx, ev)}
                           className={`data-td text-slate-700 ${isSel ? 'data-td-selected' : ''}`}
                           style={{ background: '#F0F9FF' }}
                         >
-                          <span className="inline-flex items-center justify-center">
+                          <span className="metric-cell-aligned">
                             <span>{getCellText(rItem, cIdx)}</span>
-                            {col.key === 'adRoas' && <RoasTrendIndicator trend={c.roasTrend} />}
-                            {col.key === 'adSales' && <RoasTrendIndicator trend={c.salesTrend} />}
-                            {col.key === 'adOrders' && <RoasTrendIndicator trend={c.ordersTrend} />}
+                            <span className="inline-flex items-center justify-start w-3">
+                              {trend && <RoasTrendIndicator trend={trend} />}
+                            </span>
                           </span>
                         </td>
                       );

@@ -158,16 +158,18 @@ function fallbackCopyHtmlTableElement(htmlTable: string): boolean {
 
 export async function copyTextSafe(text: string): Promise<boolean> {
   const cleaned = stripUiSignsMultiline(text);
-
+  if (fallbackCopyPlainTextarea(cleaned)) {
+    return true;
+  }
   if (typeof window !== 'undefined' && window.navigator?.clipboard?.writeText) {
     try {
       await window.navigator.clipboard.writeText(cleaned);
       return true;
     } catch {
-      return fallbackCopyPlainTextarea(cleaned);
+      return false;
     }
   }
-  return fallbackCopyPlainTextarea(cleaned);
+  return false;
 }
 
 export async function copyGridToExcel(
@@ -176,7 +178,31 @@ export async function copyGridToExcel(
 ): Promise<boolean> {
   if (rows.length === 0) return false;
   const tsv = buildExcelTsv(rows);
+
+  // Single cell copy: plain clean string without extra HTML wrapper/newlines
+  if (rows.length === 1 && rows[0].length === 1 && headerRowCount === 0) {
+    if (fallbackCopyPlainTextarea(tsv)) {
+      return true;
+    }
+    if (typeof window !== 'undefined' && window.navigator?.clipboard?.writeText) {
+      try {
+        await window.navigator.clipboard.writeText(tsv);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   const html = buildExcelHtmlTable(rows, headerRowCount);
+
+  if (fallbackCopyHtmlTableElement(html)) {
+    return true;
+  }
+  if (fallbackCopyPlainTextarea(tsv)) {
+    return true;
+  }
 
   if (
     typeof window !== 'undefined' &&
@@ -192,12 +218,9 @@ export async function copyGridToExcel(
       ]);
       return true;
     } catch {
-      // Fall through to HTML-table execCommand copy, then plain TSV
+      return false;
     }
   }
 
-  if (fallbackCopyHtmlTableElement(html)) {
-    return true;
-  }
-  return fallbackCopyPlainTextarea(tsv);
+  return false;
 }

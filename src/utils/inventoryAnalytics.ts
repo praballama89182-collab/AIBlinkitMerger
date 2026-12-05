@@ -23,6 +23,18 @@ export interface InventoryRegionChartPoint {
   doh: number | null;
 }
 
+export interface RegionalGapPoint {
+  region: string;
+  sellable: number;
+  stockSharePct: number;
+  salesGross: number;
+  demandSharePct: number;
+  gapPct: number;
+  units30d: number;
+  regionalDoh: number | null;
+  action: string;
+}
+
 export interface InventoryCoverSummary {
   totalSellable: number;
   totalDarkstore: number;
@@ -57,6 +69,9 @@ export interface InventoryCoverSummary {
   filterRegions: string[];
   regionChart: InventoryRegionChartPoint[];
   regionSummaryTable: FlatTable;
+  imbalancedRegionCount: number;
+  regionalGapPoints: RegionalGapPoint[];
+  regionalGapTable: FlatTable;
   hierarchyTable: FlatTable;
   flatHierarchyExportTable: FlatTable;
   skuMappingTable: FlatTable;
@@ -1202,6 +1217,183 @@ export function buildInventoryCoverAnalytics(params: {
     rows: variantAuditRows,
   };
 
+  // 5. Regional Demand Share % vs Stock Share % Gap (across all regions using active regionMode)
+  const gapRegMap = new Map<
+    string,
+    { sellable: number; units30d: number; salesGross: number; salesUnits: number }
+  >();
+
+  for (const inv of inventoryRows) {
+    const reg = regionKeyFn(inv) || 'Unspecified';
+    if (!gapRegMap.has(reg)) {
+      gapRegMap.set(reg, { sellable: 0, units30d: 0, salesGross: 0, salesUnits: 0 });
+    }
+    const b = gapRegMap.get(reg)!;
+    b.sellable += inv.totalSellable;
+    b.units30d += inv.unitsSold30d;
+  }
+
+  const rawSalesMonthsForGap = hasSalesData ? getCalendarMonthsAsc(salesRows) : [];
+  const gapCurrM =
+    selectedMonth === 'All Months'
+      ? rawSalesMonthsForGap[rawSalesMonthsForGap.length - 1] ?? ''
+      : selectedMonth;
+  const gapPrevM = gapCurrM ? getPriorRawMonth(rawSalesMonthsForGap, gapCurrM) : null;
+  const hasGapMultiMonth = gapPrevM !== null && Boolean(stateCol);
+  const gapMonthPairs = new Map<
+    string,
+    { prevSales: number; currSales: number; prevUnits: number; currUnits: number }
+  >();
+  let gapGtPrevSales = 0;
+  let gapGtCurrSales = 0;
+  let gapGtPrevUnits = 0;
+  let gapGtCurrUnits = 0;
+
+  if (stateCol) {
+    for (const sr of filteredSales) {
+      const rawState = normalizeStateLabel(String(sr[stateCol] ?? ''));
+      const reg = regionMode === 'zone' ? mapStateToZone(rawState) : rawState;
+      if (!gapRegMap.has(reg)) {
+        gapRegMap.set(reg, { sellable: 0, units30d: 0, salesGross: 0, salesUnits: 0 });
+      }
+      const b = gapRegMap.get(reg)!;
+      b.salesGross += sr._gross_amt;
+      b.salesUnits += sr._qty;
+    }
+
+    if (hasGapMultiMonth && gapPrevM) {
+      for (const sr of salesRows) {
+        if (sr.Month !== gapPrevM && sr.Month !== gapCurrM) continue;
+        const rawState = normalizeStateLabel(String(sr[stateCol] ?? ''));
+        const reg = regionMode === 'zone' ? mapStateToZone(rawState) : rawState;
+        const p = gapMonthPairs.get(reg) ?? {
+          prevSales: 0,
+          currSales: 0,
+          prevUnits: 0,
+          currUnits: 0,
+        };
+        if (sr.Month === gapPrevM) {
+          p.prevSales += sr._gross_amt;
+          p.prevUnits += sr._qty;
+          gapGtPrevSales += sr._gross_amt;
+          gapGtPrevUnits += sr._qty;
+        } else {
+          p.currSales += sr._gross_amt;
+          p.currUnits += sr._qty;
+          gapGtCurrSales += sr._gross_amt;
+          gapGtCurrUnits += sr._qty;
+        }
+        gapMonthPairs.set(reg, p);
+      }
+    }
+  }
+
+  const totalGapSellable = Array.from(gapRegMap.values()).reduce((s, r) => s + r.sellable, 0);
+  const totalGapSales = Array.from(gapRegMap.values()).reduce((s, r) => s + r.salesGross, 0);
+
+  const regionalGapPoints: RegionalGapPoint[] = Array.from(gapRegMap.entries())
+    .filter(([, v]) => v.sellable > 0 || v.salesGross > 0)
+    .map(([region, v]) => {
+      const stockSharePct =
+        totalGapSellable > 0 ? round2((v.sellable / totalGapSellable) * 100) : 0;
+      const demandSharePct =
+        totalGapSales > 0 ? round2((v.salesGross / totalGapSales) * 100) : 0;
+      const gapPct =
+        totalGapSellable > 0 && totalGapSales > 0 ? round2(stockSharePct - demandSharePct) : 0;
+      const drr =
+        v.salesUnits > 0 ? round2(v.salesUnits / salesSpanDays) : round2(v.units30d / 30);
+      const regionalDoh = drr > 0 ? round2(v.sellable / drr) : null;
+
+      let action = 'Balanced Allocation';
+      if (totalGapSellable > 0 && totalGapSales > 0) {
+        if (gapPct <= -8) action = 'Replenish (Under-stocked vs Demand)';
+        else if (gapPct >= 8) action = 'Over-allocated (Rebalance / Promo)';
+      } else if (v.sellable === 0 && v.salesGross > 0) {
+        action = 'Zero Local Warehouse Stock';
+      }
+
+      return {
+        region,
+        sellable: Math.round(v.sellable),
+        stockSharePct,
+        salesGross: round2(v.salesGross),
+        demandSharePct,
+        gapPct,
+        units30d: Math.round(v.units30d > 0 ? v.units30d : v.salesUnits),
+        regionalDoh,
+        action,
+      };
+    })
+    .sort((a, b) => b.salesGross - a.salesGross || b.sellable - a.sellable);
+
+  const imbalancedRegionCount = regionalGapPoints.filter((r) => Math.abs(r.gapPct) >= 8).length;
+
+  const regionalGapTrends: Record<string, Record<string, RoasTrendMeta>> = {};
+  const regionalGapRows: DataRow[] = regionalGapPoints.map((r) => {
+    if (hasGapMultiMonth && gapPrevM) {
+      const pair = gapMonthPairs.get(r.region);
+      if (pair) {
+        const tMap: Record<string, RoasTrendMeta> = {};
+        const sT = computeValueTrend(pair.prevSales, pair.currSales, gapPrevM, gapCurrM);
+        if (sT) tMap['SALES REVENUE (₹)'] = sT;
+        const uT = computeValueTrend(pair.prevUnits, pair.currUnits, gapPrevM, gapCurrM, true);
+        if (uT) tMap['LAST 30 DAYS SOLD'] = uT;
+        if (Object.keys(tMap).length > 0) regionalGapTrends[r.region] = tMap;
+      }
+    }
+    return {
+      REGION: r.region,
+      'TOTAL SELLABLE': r.sellable,
+      'STOCK SHARE %': r.stockSharePct,
+      'SALES REVENUE (₹)': r.salesGross,
+      'DEMAND SHARE %': r.demandSharePct,
+      'ALLOCATION GAP %': r.gapPct,
+      'LAST 30 DAYS SOLD': r.units30d,
+      'REGIONAL DOH': r.regionalDoh ?? '—',
+      'REBALANCE ACTION': r.action,
+    };
+  });
+
+  if (regionalGapRows.length > 0) {
+    const gtLabel = `Grand Total (${regionalGapRows.length} Regions)`;
+    regionalGapRows.push({
+      REGION: gtLabel,
+      'TOTAL SELLABLE': Math.round(totalGapSellable),
+      'STOCK SHARE %': totalGapSellable > 0 ? 100 : 0,
+      'SALES REVENUE (₹)': round2(totalGapSales),
+      'DEMAND SHARE %': totalGapSales > 0 ? 100 : 0,
+      'ALLOCATION GAP %': 0,
+      'LAST 30 DAYS SOLD': regionalGapPoints.reduce((s, r) => s + r.units30d, 0),
+      'REGIONAL DOH': '—',
+      'REBALANCE ACTION': `${imbalancedRegionCount} Imbalanced Regions`,
+    });
+    if (hasGapMultiMonth && gapPrevM) {
+      const gtT: Record<string, RoasTrendMeta> = {};
+      const gtS = computeValueTrend(gapGtPrevSales, gapGtCurrSales, gapPrevM, gapCurrM);
+      if (gtS) gtT['SALES REVENUE (₹)'] = gtS;
+      const gtU = computeValueTrend(gapGtPrevUnits, gapGtCurrUnits, gapPrevM, gapCurrM, true);
+      if (gtU) gtT['LAST 30 DAYS SOLD'] = gtU;
+      if (Object.keys(gtT).length > 0) regionalGapTrends[gtLabel] = gtT;
+    }
+  }
+
+  const regionalGapTable: FlatTable = {
+    kind: 'flat',
+    columns: [
+      'REGION',
+      'TOTAL SELLABLE',
+      'STOCK SHARE %',
+      'SALES REVENUE (₹)',
+      'DEMAND SHARE %',
+      'ALLOCATION GAP %',
+      'LAST 30 DAYS SOLD',
+      'REGIONAL DOH',
+      'REBALANCE ACTION',
+    ],
+    rows: regionalGapRows,
+    ...(Object.keys(regionalGapTrends).length > 0 ? { roasTrends: regionalGapTrends } : {}),
+  };
+
   return {
     totalSellable,
     totalDarkstore,
@@ -1236,6 +1428,9 @@ export function buildInventoryCoverAnalytics(params: {
     filterRegions: ['All Regions', ...allInvRegions],
     regionChart,
     regionSummaryTable,
+    imbalancedRegionCount,
+    regionalGapPoints,
+    regionalGapTable,
     hierarchyTable,
     flatHierarchyExportTable,
     skuMappingTable,

@@ -151,6 +151,17 @@ function cellKey(r: number, c: number): string {
   return `${r}:${c}`;
 }
 
+function isNumericMetricCell(
+  raw: unknown,
+  formatted: string,
+  hasTrend: boolean
+): boolean {
+  if (hasTrend || typeof raw === 'number') return true;
+  const t = formatted.trim();
+  if (!t || t === '—' || t === '-') return false;
+  return /^[+-]?₹?[\d,.]+(?:%|x)?$/i.test(t);
+}
+
 function buildRangeSet(
   r1: number,
   c1: number,
@@ -322,6 +333,7 @@ export const DataTable: React.FC<DataTableProps> = ({
       if (!moved) {
         const nativeText = window.getSelection()?.toString() ?? '';
         if (!nativeText) {
+          window.getSelection()?.removeAllRanges();
           setSelectedCells(new Set([cellKey(startR, startC)]));
           setAnchorCell({ r: startR, c: startC });
         }
@@ -330,6 +342,19 @@ export const DataTable: React.FC<DataTableProps> = ({
     window.addEventListener('mouseup', onWindowMouseUp);
     return () => window.removeEventListener('mouseup', onWindowMouseUp);
   }, []);
+
+  // Deselect cells when clicking anywhere outside this table wrapper
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setSelectedCells(new Set());
+        setAnchorCell(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [selectedCells.size]);
 
   const flashCopied = useCallback((mode: 'selection' | 'table') => {
     if (copyTimerRef.current) {
@@ -532,39 +557,28 @@ export const DataTable: React.FC<DataTableProps> = ({
     await handleCopyFullTable();
   }, [table, selectedCells, getCellEntry, flashCopied, handleCopyFullTable]);
 
-  // Global Ctrl+C / Cmd+C and Escape support when cells are selected
+  // Escape key clears selection
   useEffect(() => {
+    if (selectedCells.size === 0) return;
     const onDocKeyDown = (e: KeyboardEvent) => {
-      if (selectedCells.size === 0) return;
       const activeEl = document.activeElement;
       const activeTag = activeEl?.tagName ?? '';
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
         return;
       }
-
       if (e.key === 'Escape') {
         setSelectedCells(new Set());
         setAnchorCell(null);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-        const nativeText = window.getSelection()?.toString() ?? '';
-        // If only 1 cell is highlighted and user dragged a text substring inside it, keep native copy
-        if (selectedCells.size === 1 && nativeText.length > 0) {
-          return;
-        }
-        e.preventDefault();
-        void handleCopySelectedCells();
       }
     };
 
     document.addEventListener('keydown', onDocKeyDown);
     return () => document.removeEventListener('keydown', onDocKeyDown);
-  }, [selectedCells, handleCopySelectedCells]);
+  }, [selectedCells.size]);
 
-  const handleNativeCopy = useCallback(
-    (e: React.ClipboardEvent<HTMLDivElement>) => {
+  const applyClipboardGridData = useCallback(
+    (clipboardData: DataTransfer | null): boolean => {
+      if (!clipboardData) return false;
       const nativeSel = window.getSelection();
       const nativeText = nativeSel?.toString() ?? '';
 
@@ -586,11 +600,10 @@ export const DataTable: React.FC<DataTableProps> = ({
           colsSorted.map((c) => (selectedCells.has(cellKey(r, c)) ? getCellEntry(r, c) : null))
         );
         if (gridRows.length > 0) {
-          e.preventDefault();
-          e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-          e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+          clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+          clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
           flashCopied('selection');
-          return;
+          return true;
         }
       }
 
@@ -618,19 +631,17 @@ export const DataTable: React.FC<DataTableProps> = ({
             colsSorted.map((c) => (picked.has(cellKey(r, c)) ? getCellEntry(r, c) : null))
           );
           if (gridRows.length > 0) {
-            e.preventDefault();
-            e.clipboardData.setData('text/plain', buildExcelTsv(gridRows));
-            e.clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
+            clipboardData.setData('text/plain', buildExcelTsv(gridRows));
+            clipboardData.setData('text/html', buildExcelHtmlTable(gridRows, 0));
             flashCopied('selection');
-            return;
+            return true;
           }
         }
 
         if (nativeText) {
-          e.preventDefault();
           const cleaned = stripUiSignsMultiline(nativeText);
-          e.clipboardData.setData('text/plain', cleaned);
-          e.clipboardData.setData(
+          clipboardData.setData('text/plain', cleaned);
+          clipboardData.setData(
             'text/html',
             buildExcelHtmlTable(
               cleaned.split(/\r?\n/).map((line) =>
@@ -640,10 +651,38 @@ export const DataTable: React.FC<DataTableProps> = ({
             )
           );
           flashCopied('selection');
+          return true;
         }
       }
+
+      return false;
     },
     [selectedCells, getCellEntry, flashCopied]
+  );
+
+  // Document-level synchronous copy listener so Ctrl+C works even when focus stays on document.body
+  useEffect(() => {
+    if (selectedCells.size === 0) return;
+    const onDocCopy = (e: ClipboardEvent) => {
+      const activeTag = document.activeElement?.tagName ?? '';
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+        return;
+      }
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('copy', onDocCopy);
+    return () => document.removeEventListener('copy', onDocCopy);
+  }, [selectedCells.size, applyClipboardGridData]);
+
+  const handleNativeCopy = useCallback(
+    (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (applyClipboardGridData(e.clipboardData)) {
+        e.preventDefault();
+      }
+    },
+    [applyClipboardGridData]
   );
 
   if (!table || table.rows.length === 0) {
@@ -910,6 +949,12 @@ export const DataTable: React.FC<DataTableProps> = ({
                           }
                         }
                       }
+                      const formattedText = formatDashboardValue(row.values[col.key], col.metric);
+                      const isNumeric = isNumericMetricCell(
+                        row.values[col.key],
+                        formattedText,
+                        Boolean(roasTrend)
+                      );
                       return (
                         <td
                           key={col.key}
@@ -919,10 +964,16 @@ export const DataTable: React.FC<DataTableProps> = ({
                           onMouseEnter={() => handleCellMouseEnter(rIdx, cIdx)}
                           className={`data-td tabular-nums ${isSel ? 'data-td-selected' : ''}`}
                         >
-                          <span className="inline-flex items-center justify-center">
-                            <span>{formatDashboardValue(row.values[col.key], col.metric)}</span>
-                            {roasTrend && <RoasTrendIndicator trend={roasTrend} />}
-                          </span>
+                          {isNumeric ? (
+                            <span className="metric-cell-aligned">
+                              <span>{formattedText}</span>
+                              <span className="w-3 inline-flex items-center justify-center">
+                                {roasTrend ? <RoasTrendIndicator trend={roasTrend} /> : null}
+                              </span>
+                            </span>
+                          ) : (
+                            <span>{formattedText}</span>
+                          )}
                         </td>
                       );
                     })}
@@ -1059,6 +1110,10 @@ export const DataTable: React.FC<DataTableProps> = ({
                         ? String(row.__trendKey)
                         : firstVal;
                     const flatTrend = table.roasTrends?.[trendRowKey]?.[col];
+                    const formattedText = formatDashboardValue(row[col], col);
+                    const isNumeric =
+                      cIdx > 0 &&
+                      isNumericMetricCell(row[col], formattedText, Boolean(flatTrend));
                     return (
                       <td
                         key={col}
@@ -1071,10 +1126,18 @@ export const DataTable: React.FC<DataTableProps> = ({
                         }`}
                         style={cellStyle}
                       >
-                        <span className={cIdx === 0 && highlightRegionRows ? '' : 'inline-flex items-center justify-center'}>
-                          <span>{formatDashboardValue(row[col], col)}</span>
-                          {flatTrend && <RoasTrendIndicator trend={flatTrend} />}
-                        </span>
+                        {cIdx === 0 && highlightRegionRows ? (
+                          <span>{formattedText}</span>
+                        ) : isNumeric ? (
+                          <span className="metric-cell-aligned">
+                            <span>{formattedText}</span>
+                            <span className="w-3 inline-flex items-center justify-center">
+                              {flatTrend ? <RoasTrendIndicator trend={flatTrend} /> : null}
+                            </span>
+                          </span>
+                        ) : (
+                          <span>{formattedText}</span>
+                        )}
                       </td>
                     );
                   })}

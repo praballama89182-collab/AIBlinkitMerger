@@ -74,6 +74,8 @@ export interface RoasTrendMeta {
   currMonth: string;
   pctChange?: number | null;
   isIntegerMetric?: boolean;
+  isOneDecimalMetric?: boolean;
+  isInverseRank?: boolean;
 }
 
 export interface FlatTable {
